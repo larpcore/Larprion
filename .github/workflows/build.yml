@@ -33,7 +33,7 @@ jobs:
       - name: Unit tests and debug build
         env:
           ORION_SGDB_KEY: ${{ secrets.ORION_SGDB_KEY }}
-        run: ./gradlew testDebugUnitTest assembleDebug
+        run: ./gradlew testDebugUnitTest assembleSmooth
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
