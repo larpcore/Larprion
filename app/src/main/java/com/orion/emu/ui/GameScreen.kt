@@ -255,6 +255,7 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
             Spacer(Modifier.height(16.dp))
             PlayButton(model, host, game, Modifier.fillMaxWidth())
             Spacer(Modifier.height(22.dp))
+            StoreAbout(model, game)
             Panel(model, host, game, settings, onSheet)
         }
     }
@@ -301,7 +302,10 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 Spacer(Modifier.height(12.dp))
                 val side = rememberScrollState()
                 Column(Modifier.weight(1f).fadingEdges(side).verticalScroll(side)) {
-                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) { Panel(model, host, game, settings, onSheet) }
+                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) {
+                        StoreAbout(model, game)
+                        Panel(model, host, game, settings, onSheet)
+                    }
                 }
             }
         }
