@@ -15,6 +15,7 @@ import java.io.File
 class OrionApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        com.orion.emu.library.Downloader.load(this)
         instance = this
         Reports.install(this)
         Tr.init(this)

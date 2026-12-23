@@ -121,6 +121,18 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
+            SettingsGroup("Downloads", Modifier.widthIn(max = 620.dp)) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                var faster by remember { mutableStateOf(com.orion.emu.library.Downloader.parallel) }
+                SettingRow("Faster downloads", detail = "Uses several connections for big files. May not help on every network", trailing = {
+                    Toggle(faster) {
+                        faster = it
+                        com.orion.emu.library.Downloader.choose(context, it)
+                    }
+                }, icon = Icons.Sync)
+            }
+        }
+        item {
             SettingsGroup("Privacy and security", Modifier.widthIn(max = 620.dp)) {
                 SettingRow("What Orion shares", detail = if (com.orion.emu.library.Reports.available) "No account, no ads, no tracking; crash reports only if you agree" else "No account, no ads, no tracking", onClick = { sharing = true }, icon = Icons.Shield)
                 if (com.orion.emu.library.Reports.available) SettingRow(
