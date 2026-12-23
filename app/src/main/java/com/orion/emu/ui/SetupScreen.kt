@@ -154,6 +154,7 @@ private object O {
 
     val audio = Option("audioDriver", fallback = "pulseaudio")
     val soundFont = Option("midiSoundFont")
+    val microphone = Option("microphone", fallback = "0")
 
     val emulator = Option("emulator", fallback = "fexcore")
     val fexVersion = Option("fexcoreVersion")
@@ -705,12 +706,141 @@ private fun SetupEditor.TextureSection() {
 
 @Composable
 private fun SetupEditor.SoundSection(model: LibraryViewModel, host: Host) {
+    val context = LocalContext.current
+    val driver = this[O.audio]
+    val wineVersion = setup.values["wineVersion"].orEmpty()
+    val directSupported = remember(wineVersion) { com.orion.emu.core.DirectAudioSupport.isSupported(context, wineVersion) }
+    var micRefused by remember { mutableStateOf(false) }
+
     SettingsGroup("Sound") {
         Pick(
-            "Sound system", O.audio, values("pulseaudio" to "PulseAudio", "alsa" to "ALSA"),
-            notes = mapOf("pulseaudio" to "Recommended", "alsa" to "Ends games on some phones"),
+            "Sound system", O.audio,
+            values("pulseaudio" to "PulseAudio", "directaudio" to "DirectAudio (Experimental)", "alsa" to "ALSA"),
+            notes = mapOf(
+                "pulseaudio" to "Recommended · Adaptive PulseAudio 13.0",
+                "directaudio" to if (directSupported) "Lowest delay directly via Android AAudio" else com.orion.emu.core.DirectAudioSupport.UNSUPPORTED_NOTE,
+                "alsa" to "Ends games on some phones",
+            ),
             icon = Icons.Speaker,
+            onPick = { picked ->
+                if (picked == "directaudio" && !directSupported) {
+                    dialog = {
+                        GlassDialog(
+                            "DirectAudio unavailable",
+                            ::close,
+                            actions = { ButtonRow { AccentButton("OK", onClick = ::close) } },
+                        ) {
+                            Text(
+                                "This container uses a Wine or Proton layer without DirectAudio support. Keep PulseAudio or ALSA, or switch to an ARM64EC Wine 10/11 layer.",
+                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = InkSoft,
+                            )
+                        }
+                    }
+                } else if (picked == "directaudio" && driver != "directaudio") {
+                    dialog = {
+                        GlassDialog(
+                            "DirectAudio is experimental",
+                            ::close,
+                            actions = {
+                                ButtonRow {
+                                    GlassButton("Cancel", onClick = ::close)
+                                    AccentButton("Use DirectAudio") {
+                                        set(O.audio, "directaudio")
+                                        close()
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(
+                                "Sends game sound directly through Android's audio system without a PulseAudio or ALSA server (lowest latency, and mixes game audio directly).",
+                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = Ink,
+                            )
+                            Text(
+                                "Auto / Smart preset is the smoothest. If a game hits audio quirks, switch back to PulseAudio or ALSA.",
+                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = InkSoft,
+                            )
+                        }
+                    }
+                } else {
+                    set(O.audio, picked)
+                    close()
+                }
+            },
         )
+        if (driver == "pulseaudio" || driver == "directaudio") {
+            val ownVars = this@SoundSection[O.variables]
+            val ownOverride = setup.isGame && com.orion.emu.library.hasAudioConfigInEnv(ownVars, driver)
+            val effectiveVars = if (setup.isGame && !ownOverride) setup.containerVariables else ownVars
+            val cfg = com.orion.emu.library.audioConfigFromEnv(effectiveVars, driver)
+            val driverName = if (driver == "directaudio") "DirectAudio" else "PulseAudio"
+            SettingRow(
+                "Audio tuning",
+                detail = "Presets and adaptive AAudio buffer size for $driverName",
+                value = com.orion.emu.library.audioPresetLabel(cfg.preset),
+                own = if (ownOverride) ({ set(O.variables, com.orion.emu.library.clearAudioConfigFromEnv(ownVars, driver)) }) else null,
+                onClick = {
+                    dialog = {
+                        AudioSettingsDialog(
+                            initial = cfg,
+                            driverId = driver,
+                            driverLabel = driverName,
+                            scopeLabel = if (setup.isGame) "This game" else "This container",
+                            canReset = ownOverride,
+                            onReset = {
+                                set(O.variables, com.orion.emu.library.clearAudioConfigFromEnv(ownVars, driver))
+                                close()
+                            },
+                            onDismiss = ::close,
+                            onSave = { updated ->
+                                set(O.variables, com.orion.emu.library.audioConfigToEnv(ownVars, updated, driver))
+                                close()
+                            },
+                        )
+                    }
+                },
+                icon = Icons.Sliders,
+            )
+        }
+        if (driver == "alsa") {
+            SettingRow(
+                "Microphone",
+                detail = "Available on PulseAudio and DirectAudio sound systems",
+                value = "Off",
+                icon = Icons.Mic,
+            )
+        } else {
+            val micOn = this@SoundSection[O.microphone] == "1" && com.orion.emu.xenvironment.components.MicrophoneComponent.allowed(context)
+            fun flipMic(want: Boolean) {
+                if (!want) {
+                    micRefused = false
+                    set(O.microphone, "0")
+                } else if (com.orion.emu.xenvironment.components.MicrophoneComponent.allowed(context)) {
+                    micRefused = false
+                    set(O.microphone, "1")
+                } else {
+                    host.requestMicrophone { granted ->
+                        micRefused = !granted
+                        if (granted) set(O.microphone, "1")
+                    }
+                }
+            }
+            SettingRow(
+                "Microphone",
+                detail = when {
+                    micRefused -> "Microphone permission denied. Allow microphone access for Orion in Android settings."
+                    driver == "directaudio" -> "Let games use the mic (DirectAudio captures input)"
+                    else -> "Let games use the mic (captured on demand via PulseAudio)"
+                },
+                own = own(O.microphone),
+                variable = if (driver == "directaudio") com.orion.emu.core.DirectAudioSupport.MIC_ENV_KEY else null,
+                onClick = { flipMic(!micOn) },
+                trailing = { Toggle(micOn) { flipMic(it) } },
+                icon = Icons.Mic,
+            )
+        }
         Pick("MIDI sound font", O.soundFont, choices.soundFonts(), detail = "The instruments old games play their music with", icon = Icons.Note)
         SettingRow("Add a sound font", detail = "An sf2 file from the phone", onClick = {
             host.pickFile { uri -> model.addSoundFont(uri) { set(O.soundFont, it) } }

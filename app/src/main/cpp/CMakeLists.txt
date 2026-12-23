@@ -102,3 +102,13 @@ target_compile_options(force_ssbs PRIVATE -Wall -Wextra -fvisibility=hidden)
 target_link_libraries(force_ssbs
         dl
 )
+
+# pasink: lightweight PulseAudio 13.0 client for sink suspend/resume, route recovery, and mic state queries
+add_library(pasink SHARED
+        pasink/pasink.c
+)
+
+target_link_libraries(pasink
+        log
+        dl
+)

@@ -995,6 +995,9 @@ class GameLibrary(context: Context) {
         "bcnConfig" to BCnConfig.parseConfig(c.bCnConfig).toString(),
         "audioDriver" to c.audioDriver,
         "midiSoundFont" to c.midiSoundFont,
+        "microphone" to c.getExtra("microphone").ifEmpty {
+            if (com.orion.emu.core.DirectAudioSupport.isMicEnabledInEnv(c.envVars) || prefs.getBoolean("microphone_for_games", false)) "1" else "0"
+        },
         "emulator" to (c.emulator?.lowercase() ?: if (arm64ec) "fexcore" else "box64"),
         "fexcoreVersion" to (c.fexCoreVersion ?: DefaultVersion.FEXCORE),
         "fexcorePreset" to c.fexCorePreset,
@@ -1059,6 +1062,7 @@ class GameLibrary(context: Context) {
                 "bcnConfig" -> c.bCnConfig = value
                 "audioDriver" -> c.audioDriver = value
                 "midiSoundFont" -> c.setMidiSoundFont(value)
+                "microphone" -> c.putExtra("microphone", value)
                 "emulator" -> c.emulator = value
                 "fexcoreVersion" -> c.fexCoreVersion = value
                 "fexcorePreset" -> c.fexCorePreset = value
@@ -1497,7 +1501,7 @@ class GameLibrary(context: Context) {
         val CONTAINER_ONLY = setOf("name", "cpuListWoW64", "drives", "desktopTheme", "mouseWarp", "wineVersion")
         val OVERRIDES = listOf(
             "screenSize", "syncMode", "dxwrapper", "dxwrapperConfig", "graphicsDriverConfig", "controlsProfile", "execArgs", "tellResolution",
-            "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "emulator", "fexcoreVersion",
+            "fullscreenStretched", "eglConfig", "graphicsDriver", "bcnConfig", "audioDriver", "midiSoundFont", "microphone", "emulator", "fexcoreVersion",
             "fexcorePreset", "box64Version", "box64ecVersion", "box64Preset", "forceSsbs", "cpuList", "lc_all", "startupSelection", "wincomponents", "blockNetwork", "logConfig",
             "envVars", "simTouchScreen", "relativeMouse", "dynamicJoysticks",
             "directController", "stickUpdateRate", "controllerIdentity", "rumbleTarget", "rumbleIntensity", "rumbleMotors",

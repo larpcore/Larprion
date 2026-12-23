@@ -30,6 +30,15 @@ public abstract class Sha256Util {
         }
     }
 
+    public static byte[] calculateAsset(Context context, String assetFile) {
+        try (InputStream io = context.getAssets().open(assetFile)) {
+            return digest(io);
+        }
+        catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     public static byte[] calculate(InputStream io) {
         try {
             return digest(io);

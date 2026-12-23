@@ -70,6 +70,7 @@ object EnvNames {
     /** A whole stored value that is one variable's setting. */
     private val BY_FIELD: Map<String, List<String>> = mapOf(
         "syncMode" to listOf("WINEESYNC", "WINENTSYNC", "WINE_USE_NTSYNC", "PROTON_USE_NTSYNC", "WINEFSYNC"),
+        "microphone" to listOf("BANNER_AUDIO_DIRECT_MIC"),
         "lc_all" to listOf("LC_ALL"),
         "fexcorePreset" to listOf("FEX_*"),
         "box64Preset" to listOf("BOX64_*"),

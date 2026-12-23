@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.orion.emu.core.DirectAudioSupport
 import com.orion.emu.i18n.Tr
 import com.orion.emu.library.Reports
 import com.orion.emu.ui.covers
@@ -17,6 +18,7 @@ class OrionApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         com.orion.emu.library.Downloader.load(this)
         instance = this
+        DirectAudioSupport.init(this)
         Reports.install(this)
         Tr.init(this)
     }

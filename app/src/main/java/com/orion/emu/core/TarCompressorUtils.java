@@ -112,6 +112,15 @@ public abstract class TarCompressorUtils {
         return extract(type, context, assetFile, destination, null);
     }
 
+    public static boolean extractAsset(Type type, Context context, String assetFile, File destination) {
+        try {
+            return extract(type, context.getAssets().open(assetFile), destination, null);
+        }
+        catch (IOException e) {
+            return false;
+        }
+    }
+
     public static boolean extract(Type type, Context context, String assetFile, File destination, OnExtractFileListener onExtractFileListener) {
         try {
             return extract(type, Packs.open(context, assetFile), destination, onExtractFileListener);

@@ -205,6 +205,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private boolean storageReceiverActive;
     private Runnable storageCheckRunnable;
     private long gameStartedAt;
+    private android.media.AudioDeviceCallback audioRouteCallback;
+    private boolean audioRouteCallbackPrimed = false;
+    private final Runnable audioRouteResetRunnable = this::resetGuestAudioForRouteChange;
+    private static final int RECORD_AUDIO_REQUEST_CODE = 1002;
     private short taskAffinityMask = 0;
     private short taskAffinityMaskWoW64 = 0;
     private boolean cursorLock; // Flag to track if pointer capture was requested
@@ -528,6 +532,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             screenSize = shortcut.getExtra("screenSize", container.getScreenSize());
             lc_all = shortcut.getExtra("lc_all", container.getLC_ALL());
             midiSoundFont = shortcut.getExtra("midiSoundFont", container.getMIDISoundFont());
+        }
+        if ("directaudio".equals(audioDriver) && !com.orion.emu.core.DirectAudioSupport.isSupported(this, container.getWineVersion())) {
+            Log.w("XServerDisplayActivity", "DirectAudio unsupported for " + container.getWineVersion() + ", falling back to " + Container.DEFAULT_AUDIO_DRIVER);
+            audioDriver = Container.DEFAULT_AUDIO_DRIVER;
+        }
+        if (("directaudio".equals(audioDriver) || "pulseaudio".equals(audioDriver))
+                && isMicrophoneEnabledForLaunch(mergedRawEnvVars())
+                && !MicrophoneComponent.allowed(this)) {
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, RECORD_AUDIO_REQUEST_CODE);
         }
         // no language chosen means the phone's
         if (lc_all.isEmpty() && !Locale.getDefault().getCountry().isEmpty()) lc_all = Locale.getDefault().getLanguage() + "_" + Locale.getDefault().getCountry() + ".UTF-8";
@@ -861,6 +874,114 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         return environment != null ? environment.getComponent(MicrophoneComponent.class) : null;
     }
 
+    private PulseAudioComponent pulseAudio() {
+        return environment != null ? environment.getComponent(PulseAudioComponent.class) : null;
+    }
+
+    private void setPulseSinkSuspended(boolean suspend) {
+        final PulseAudioComponent audio = pulseAudio();
+        if (audio == null) return;
+        new Thread(() -> audio.setSinkSuspended(suspend), suspend ? "audio-suspend" : "audio-resume").start();
+    }
+
+    public void resetGuestAudioForRouteChange() {
+        final PulseAudioComponent audio = pulseAudio();
+        if (audio == null) return;
+        new Thread(audio::recreateSinkForRouteChange, "audio-route-recreate").start();
+    }
+
+    private static boolean isRouteChangingOutput(android.media.AudioDeviceInfo d) {
+        if (d == null || !d.isSink()) return false;
+        switch (d.getType()) {
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case android.media.AudioDeviceInfo.TYPE_USB_HEADSET:
+            case android.media.AudioDeviceInfo.TYPE_USB_DEVICE:
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case android.media.AudioDeviceInfo.TYPE_HDMI:
+            case android.media.AudioDeviceInfo.TYPE_HDMI_ARC:
+            case android.media.AudioDeviceInfo.TYPE_HDMI_EARC:
+            case android.media.AudioDeviceInfo.TYPE_AUX_LINE:
+                return true;
+            default:
+                return d.getType() == 26 || d.getType() == 27;
+        }
+    }
+
+    private Handler uiHandler() {
+        return handler != null ? handler : timeoutHandler;
+    }
+
+    private void onAudioRouteChanged(android.media.AudioDeviceInfo[] devices) {
+        if (devices == null) return;
+        boolean relevant = false;
+        for (android.media.AudioDeviceInfo d : devices) {
+            if (isRouteChangingOutput(d)) {
+                relevant = true;
+                break;
+            }
+        }
+        if (!relevant) return;
+        Handler h = uiHandler();
+        h.removeCallbacks(audioRouteResetRunnable);
+        h.postDelayed(audioRouteResetRunnable, 350);
+    }
+
+    private void registerAudioRouteWatcher() {
+        if (audioRouteCallback != null || !"pulseaudio".equals(audioDriver)) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            audioRouteCallbackPrimed = false;
+            audioRouteCallback = new android.media.AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] addedDevices) {
+                    if (!audioRouteCallbackPrimed) {
+                        audioRouteCallbackPrimed = true;
+                        return;
+                    }
+                    onAudioRouteChanged(addedDevices);
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removedDevices) {
+                    onAudioRouteChanged(removedDevices);
+                }
+            };
+            am.registerAudioDeviceCallback(audioRouteCallback, uiHandler());
+        } catch (Exception e) {
+            Log.w("XServerDisplayActivity", "audio route watcher register failed", e);
+            audioRouteCallback = null;
+        }
+    }
+
+    private void unregisterAudioRouteWatcher() {
+        uiHandler().removeCallbacks(audioRouteResetRunnable);
+        if (audioRouteCallback == null) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) am.unregisterAudioDeviceCallback(audioRouteCallback);
+        } catch (Exception e) {
+            Log.w("XServerDisplayActivity", "audio route watcher unregister failed", e);
+        } finally {
+            audioRouteCallback = null;
+        }
+    }
+
+    private String mergedRawEnvVars() {
+        String cEnv = container != null && container.getEnvVars() != null ? container.getEnvVars() : "";
+        String sEnv = shortcut != null ? shortcut.getExtra("envVars", "") : "";
+        return (cEnv + " " + sEnv).trim();
+    }
+
+    private boolean isMicrophoneEnabledForLaunch(String rawEnvStr) {
+        String cMic = container != null ? container.getExtra("microphone", "") : "";
+        String gMic = shortcut != null ? shortcut.getExtra("microphone", "") : "";
+        boolean globalMic = preferences != null && preferences.getBoolean("microphone_for_games", false);
+        return com.orion.emu.library.AudioConfigKt.resolveMicrophoneEnabled(gMic, cMic, globalMic, rawEnvStr);
+    }
+
     @Override
     public boolean getMicrophoneAvailable() {
         MicrophoneComponent microphone = microphone();
@@ -898,6 +1019,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             if (environment != null)
                 environment.onResume();
 
+            if ("pulseaudio".equals(audioDriver)) {
+                setPulseSinkSuspended(false);
+                registerAudioRouteWatcher();
+            }
             setMicrophonePaused(false);
             xServerView.onResume();
         }
@@ -924,9 +1049,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             
         // Check if we are entering Picture-in-Picture mode
         if (!isInPictureInPictureMode()) {
+            unregisterAudioRouteWatcher();
             // Only pause environment and xServerView if not in PiP mode; the view first (Pipetto 8ff802e9)
             xServerView.onPause();
 
+            if ("pulseaudio".equals(audioDriver))
+                setPulseSinkSuspended(true);
             if (environment != null) {
                 environment.onPause();
             }
@@ -1039,6 +1167,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         storageLost = true;
         closing = true;
         unregisterStorageWatch();
+        unregisterAudioRouteWatcher();
         boolean named = shortcutName != null && !shortcutName.isEmpty();
         ExecutorService stopExec = Executors.newSingleThreadExecutor();
         stopExec.execute(() -> {
@@ -1064,6 +1193,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         exiting = true;
         closing = true;
         unregisterStorageWatch();
+        unregisterAudioRouteWatcher();
         if (achievementWatch != null) achievementWatch.stop();
         if (steamWatch != null) {
             steamWatch.stop();
@@ -1881,16 +2011,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         );
 
         // Audio driver logic
+        com.orion.emu.library.AudioConfigKt.seedAudioPrefsFromEnv(this, audioDriver, envVars.toString());
+        boolean micEnabled = isMicrophoneEnabledForLaunch(envVars.toString()) && MicrophoneComponent.allowed(this);
         if (audioDriver.equals("alsa")) {
             environment.addComponent(new ALSAComponent(this, imageFs));
         } else if (audioDriver.equals("pulseaudio")) {
             envVars.put("PULSE_SERVER", rootPath + UnixSocketConfig.PULSE_SERVER_PATH);
-            // the Oboe backend of PulseAudio 17 (Pipetto's update): AAudio, the low latency path of Android, chosen automatically (PULSEAUDIO_API 0 = AAudio, 1 = OpenSL ES)
-            envVars.put("PULSEAUDIO_API", "0");
-            // the phone's microphone for voice chat, when the user turned it on and allowed it
-            File micPipe = preferences.getBoolean("microphone_for_games", false) && MicrophoneComponent.allowed(this)
-                    ? new File(getFilesDir(), "pulseaudio/microphone.pipe") : null;
-            // a session that was killed leaves its pipe behind, and PulseAudio cannot make a pipe that exists
+            if (!envVars.has("PULSE_LATENCY_MSEC")) {
+                int lat = com.orion.emu.library.AudioConfigKt.loadAudioConfig(this, "pulseaudio").getLatencyMsec();
+                if (lat > 0) envVars.put("PULSE_LATENCY_MSEC", String.valueOf(lat));
+            }
+            File micPipe = micEnabled ? new File(getFilesDir(), "pulseaudio/microphone.pipe") : null;
             if (micPipe != null) micPipe.delete();
             PulseAudioComponent pulseAudio = new PulseAudioComponent(
                     UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.PULSE_SERVER_PATH),
@@ -1900,6 +2031,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             );
             environment.addComponent(pulseAudio);
             if (micPipe != null) environment.addComponent(new MicrophoneComponent(micPipe, pulseAudio::isRecorded));
+            uiHandler().post(this::registerAudioRouteWatcher);
+        } else if (audioDriver.equals("directaudio")) {
+            com.orion.emu.core.DirectAudioSupport.installDriver(this, container.getWineVersion());
+            java.util.Map<String, String> daEnv = com.orion.emu.library.AudioConfigKt.buildDirectAudioLaunchEnv(
+                    this, new File(getFilesDir(), "banner_audio_directaudio.rt"));
+            for (java.util.Map.Entry<String, String> entry : daEnv.entrySet()) {
+                envVars.put(entry.getKey(), entry.getValue());
+            }
+            if (micEnabled) {
+                envVars.put(com.orion.emu.core.DirectAudioSupport.MIC_ENV_KEY, "1");
+            } else {
+                envVars.remove(com.orion.emu.core.DirectAudioSupport.MIC_ENV_KEY);
+            }
         }
 
         // Pass final envVars to the launcher
@@ -2665,7 +2809,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     private void changeWineAudioDriver() {
-        if (!audioDriver.equals(container.getExtra("audioDriver"))) {
+        if (firstTimeBoot || !audioDriver.equals(container.getExtra("audioDriver"))) {
             File rootDir = imageFs.getRootDir();
             File userRegFile = new File(rootDir, ImageFs.WINEPREFIX+"/user.reg");
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
@@ -2674,6 +2818,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 }
                 else if (audioDriver.equals("pulseaudio")) {
                     registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "pulse");
+                }
+                else if (audioDriver.equals("directaudio")) {
+                    registryEditor.setStringValue("Software\\Wine\\Drivers", "Audio", "directaudio");
                 }
             }
             container.putExtra("audioDriver", audioDriver);
