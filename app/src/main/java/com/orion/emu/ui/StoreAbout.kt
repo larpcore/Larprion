@@ -40,13 +40,19 @@ private fun plain(html: String) = Html.fromHtml(html, Html.FROM_HTML_MODE_COMPAC
     .filter { it.isNotEmpty() && it != "Minimum:" && it != "Recommended:" }
     .joinToString("\n")
 
-private fun load(id: String): About? = runCatching {
-    val link = URL("https://store.steampowered.com/api/appdetails?appids=$id&l=english")
-    val connection = link.openConnection() as HttpURLConnection
-    connection.connectTimeout = 8000
-    connection.readTimeout = 8000
-    val body = try { connection.inputStream.bufferedReader().use { it.readText() } } finally { connection.disconnect() }
+private fun load(id: String, folder: java.io.File): About? = runCatching {
+    // the store's answer is kept on the phone for a week, so a page seen before fills at once
+    val saved = java.io.File(folder, "about-$id.json")
+    val fresh = saved.isFile && System.currentTimeMillis() - saved.lastModified() < 7 * 86_400_000L
+    val body = if (fresh) saved.readText() else {
+        val link = URL("https://store.steampowered.com/api/appdetails?appids=$id&l=english")
+        val connection = link.openConnection() as HttpURLConnection
+        connection.connectTimeout = 8000
+        connection.readTimeout = 8000
+        try { connection.inputStream.bufferedReader().use { it.readText() } } finally { connection.disconnect() }
+    }
     val data = JSONObject(body).getJSONObject(id).getJSONObject("data")
+    if (!fresh) runCatching { saved.writeText(body) }
     val pc = data.optJSONObject("pc_requirements")
     val shots = data.optJSONArray("screenshots")
     About(
@@ -65,9 +71,10 @@ private fun load(id: String): About? = runCatching {
 fun StoreAbout(model: LibraryViewModel, game: Game) {
     val id = game.info.steamId ?: return
     if (!model.library.onlineArt) return
+    val folder = androidx.compose.ui.platform.LocalContext.current.cacheDir
     var loading by remember(id) { mutableStateOf(cache[id] == null) }
     val about by produceState(cache[id], id) {
-        if (value == null) value = withContext(Dispatchers.IO) { load(id) }?.also { cache[id] = it }
+        if (value == null) value = withContext(Dispatchers.IO) { load(id, folder) }?.also { cache[id] = it }
         loading = false
     }
     var viewing by remember(id) { mutableStateOf<Int?>(null) }
