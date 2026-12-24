@@ -170,6 +170,22 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
                 }, icon = Icons.Sun)
                 SettingRow("Orion in the sky", detail = "Where it stands now, and a whole day of it", icon = Icons.Constellation, onClick = { sky = true })
                 SettingRow("Credits and licences", detail = "Built on Winlator; game detection adapted from DroidDeck", onClick = { credits = true }, icon = Icons.Heart)
+                var clearingCache by remember { mutableStateOf(false) }
+                var cleared by remember { mutableStateOf<String?>(null) }
+                SettingRow("Clear cache", detail = cleared ?: "Temporary files, and covers and info of games not installed", onClick = { clearingCache = true }, icon = Icons.Trash)
+                if (clearingCache) GlassDialog(
+                    "Clear cache?", { clearingCache = false },
+                    actions = {
+                        ButtonRow {
+                            GlassButton("Cancel") { clearingCache = false }
+                            GlassButton("Clear", tint = Danger) {
+                                clearingCache = false
+                                cleared = "Clearing…"
+                                model.clearCache { cleared = it }
+                            }
+                        }
+                    },
+                ) { SettingRow("Installed games, saves and downloads stay", detail = "Covers and info come back when you see them again", trailing = {}) }
             }
         }
     }
