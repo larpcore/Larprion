@@ -136,6 +136,8 @@ fun GameScreen(model: LibraryViewModel, host: Host, id: String, landscape: Boole
     }
 
     val settings by produceState(model.facts(game.id)?.settings, game.id, model.revision) { value = if (game.pending != null) null else withContext(Dispatchers.IO) { model.library.settings(game) } }
+    // this page's pictures and size go ahead of the rest of the library
+    LaunchedEffect(game.id) { model.visit(game) }
     var installing by remember { mutableStateOf(false) }
     // a YouTube video is only ever shown in YouTube's own player, never behind the title
     val youTube = VideoLink.youTubeId(game.info.trailer)
@@ -255,6 +257,7 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
             Spacer(Modifier.height(16.dp))
             PlayButton(model, host, game, Modifier.fillMaxWidth())
             Spacer(Modifier.height(22.dp))
+            StoreAbout(model, game)
             Panel(model, host, game, settings, onSheet)
         }
     }
@@ -301,7 +304,10 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 Spacer(Modifier.height(12.dp))
                 val side = rememberScrollState()
                 Column(Modifier.weight(1f).fadingEdges(side).verticalScroll(side)) {
-                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) { Panel(model, host, game, settings, onSheet) }
+                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) {
+                        StoreAbout(model, game)
+                        Panel(model, host, game, settings, onSheet)
+                    }
                 }
             }
         }
