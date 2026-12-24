@@ -36,6 +36,7 @@ add_library(orion SHARED
         orion/xoutput_stream.c
         orion/arrays.c
         orion/perfboost.c
+        orion/rambooster.cpp
         orion/mali_counters.cpp
         orion/kgsl_busy.cpp
         orion/accel_probe.cpp
@@ -88,5 +89,16 @@ add_library(dirshim SHARED
 )
 
 target_link_libraries(dirshim
+        dl
+)
+
+# Force SSBS (CPU speed fix): keeps speculative-store fast path enabled for arm64ec threads via LD_PRELOAD
+add_library(force_ssbs SHARED
+        orion/force_ssbs.c
+)
+
+target_compile_options(force_ssbs PRIVATE -Wall -Wextra -fvisibility=hidden)
+
+target_link_libraries(force_ssbs
         dl
 )
