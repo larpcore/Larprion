@@ -124,6 +124,7 @@ class LibraryActivity : ComponentActivity(), Host {
         setContent {
             OrionTheme {
                 if (window == null) OrionApp(model, this) else WindowOfSize(window[0], window[1]) { OrionApp(model, this) }
+                BatteryPrompt()
             }
         }
     }

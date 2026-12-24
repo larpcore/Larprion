@@ -314,7 +314,7 @@ object SteamDownloads {
                 if (now > reached) tries = 0
                 reached = maxOf(reached, now)
                 val hopeless = e is SteamRefused || e is SignInNeeded || e is IllegalArgumentException || e is IllegalStateException
-                if (hopeless || tries >= WAITS.size) {
+                if (hopeless || (tries >= WAITS.size && com.orion.emu.library.StoreQueue.online(context))) {
                     val why = e.message ?: e.javaClass.simpleName
                     report(appId) { it.copy(step = Download.Step.FAILED, speed = 0, error = why) }
                     SteamDownloadService.tell(context, appId, wanted.name, "Did not finish. $why")
@@ -322,7 +322,7 @@ object SteamDownloads {
                 }
                 report(appId) { it.copy(step = Download.Step.OFFLINE, speed = 0, error = e.message) }
                 synchronized(SteamDownloads) { save(context) }
-                delay(WAITS[tries++])
+                delay(WAITS[minOf(tries++, WAITS.size - 1)])
                 val network = context.getSystemService(ConnectivityManager::class.java)
                 while (network.activeNetwork == null) delay(3_000)
             }

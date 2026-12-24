@@ -35,6 +35,8 @@ class EpicDownloadService : Service() {
         NotificationService.createChannel(this)
         if (intent?.action == ACTION_PAUSE) EpicDownloads.pause(intent.getStringExtra(EXTRA_APP).orEmpty())
         startForeground(ID, notification(EpicDownloads.state.value.values.let { all -> all.firstOrNull { it.running && it.step != EpicDownload.Step.WAITING } ?: all.firstOrNull { it.running } }))
+        // no intent: Android killed the app and has brought the service back, so the written queue is taken up again
+        if (intent == null) EpicDownloads.restore(this)
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "orion:epic-download").apply { acquire(LIMIT_MS) }
             wifi = applicationContext.getSystemService(WifiManager::class.java)
@@ -49,7 +51,7 @@ class EpicDownloadService : Service() {
             }
             stopSelf()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {

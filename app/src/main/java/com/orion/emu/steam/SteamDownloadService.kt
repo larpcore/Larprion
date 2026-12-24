@@ -35,6 +35,8 @@ class SteamDownloadService : Service() {
         NotificationService.createChannel(this)
         if (intent?.action == ACTION_PAUSE) SteamDownloads.pause(this, intent.getIntExtra(EXTRA_APP, 0))
         startForeground(ID, notification(SteamDownloads.state.value.values.firstOrNull { it.running }))
+        // no intent: Android killed the app and has brought the service back, so the written queue is taken up again
+        if (intent == null) SteamDownloads.restore(this)
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "orion:steam-download").apply { acquire(LIMIT_MS) }
             wifi = applicationContext.getSystemService(WifiManager::class.java)
@@ -50,7 +52,7 @@ class SteamDownloadService : Service() {
             }
             stopSelf()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {

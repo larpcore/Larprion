@@ -48,7 +48,7 @@ class StoreQueueTest {
         verify: Boolean = false, hopeless: (Throwable) -> Boolean = { false }, done: () -> Long = { 0 }, stopped: () -> Boolean = { false },
         waited: MutableList<String> = ArrayList(), attempt: suspend (Boolean, () -> Unit) -> Unit,
     ) = StoreQueue.retrying(
-        verify, done, stopped, { IllegalStateException("stopped") }, hopeless, { waited += "offline" }, { waited += "network" }, quick, attempt,
+        verify, done, stopped, { IllegalStateException("stopped") }, hopeless, { waited += "offline" }, { waited += "network" }, quick, attempt = attempt,
     )
 
     @Test fun aDroppedConnectionIsWaitedForAndTriedAgain() = runBlocking {

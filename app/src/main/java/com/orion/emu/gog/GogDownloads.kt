@@ -156,6 +156,7 @@ object GogDownloads {
                             put(GogDownload(product, title, GogDownload.Step.OFFLINE, before?.done ?: 0, before?.total ?: 0, message = e.message))
                         },
                         network = { StoreQueue.waitForNetwork(app) { flag.get() } },
+                        online = { StoreQueue.online(app) },
                     ) { again, began -> attempt(app, product, title, language, again, verify, extras, flag, began) }
                 }
             } catch (e: GogCancelled) {

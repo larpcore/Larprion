@@ -146,6 +146,7 @@ object EpicDownloads {
                             put(EpicDownload(app, title, EpicDownload.Step.OFFLINE, before?.done ?: 0, before?.total ?: 0, message = e.message))
                         },
                         network = { StoreQueue.waitForNetwork(applicationContext) { flag.get() } },
+                        online = { StoreQueue.online(applicationContext) },
                     ) { again, began -> attempt(applicationContext, item, again, verify, into, flag, began) }
                 }
             } catch (e: EpicCancelled) {
