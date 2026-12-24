@@ -91,7 +91,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, TAGS, COLLECTIONS }
+private enum class Sheet { NONE, MENU, CONTAINER, RESOLUTION, LIMIT, WRAPPER, DXML_NOTICE, DXML_NEEDS_ORION, CONTROLS, ARGUMENTS, SEARCH, RENAME, REMOVE, DELETE, TRAILER, FORGET, DXML_OVERLAY, DXVK_OVERLAY, DRIVE, CUSTOM, TAGS, COLLECTIONS }
 
 /** The parts of a game's page that are read from files. */
 class PageFacts(val settings: GameSettings?, val achievements: String?, val offline: SteamOffline.State?, val backups: Int?, val place: GamePlace) {
@@ -136,8 +136,6 @@ fun GameScreen(model: LibraryViewModel, host: Host, id: String, landscape: Boole
     }
 
     val settings by produceState(model.facts(game.id)?.settings, game.id, model.revision) { value = if (game.pending != null) null else withContext(Dispatchers.IO) { model.library.settings(game) } }
-    // this page's pictures and size go ahead of the rest of the library
-    LaunchedEffect(game.id) { model.visit(game) }
     var installing by remember { mutableStateOf(false) }
     // a YouTube video is only ever shown in YouTube's own player, never behind the title
     val youTube = VideoLink.youTubeId(game.info.trailer)
@@ -257,7 +255,6 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
             Spacer(Modifier.height(16.dp))
             PlayButton(model, host, game, Modifier.fillMaxWidth())
             Spacer(Modifier.height(22.dp))
-            StoreAbout(model, game)
             Panel(model, host, game, settings, onSheet)
         }
     }
@@ -304,10 +301,7 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 Spacer(Modifier.height(12.dp))
                 val side = rememberScrollState()
                 Column(Modifier.weight(1f).fadingEdges(side).verticalScroll(side)) {
-                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) {
-                        StoreAbout(model, game)
-                        Panel(model, host, game, settings, onSheet)
-                    }
+                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) { Panel(model, host, game, settings, onSheet) }
                 }
             }
         }
@@ -652,21 +646,27 @@ private fun Sheets(model: LibraryViewModel, host: Host, game: Game, settings: Ga
             val context = LocalContext.current
             // the sizes in the phone's own shape first: with them a game fills the whole screen
             val fitting = remember { DeviceScreen.sizes(DeviceScreen.panel(context)) }
-            val automatic = remember { DeviceScreen.recommended(context) }
             val standard = Container.DEFAULT_SCREEN_SIZE
-            val others = (listOfNotNull(settings?.resolution) + RESOLUTIONS).distinct().filter { it != DeviceScreen.AUTO && it != standard && it !in fitting }
+            val others = (listOfNotNull(settings?.resolution) + RESOLUTIONS).distinct()
+                .filter { it != DeviceScreen.AUTO && it != standard && it !in fitting && it != CUSTOM_CHOICE }
                 .sortedBy { it.substringBefore('x').toIntOrNull() ?: 0 }
             ChoiceDialog(
-                "Resolution", (listOf(standard, DeviceScreen.AUTO) + fitting + others).distinct().map { it to resolutionText(it) }, settings?.resolution, close,
+                "Resolution",
+                ((listOf(standard) + fitting + others).distinct() + CUSTOM_CHOICE).map { it to if (it == CUSTOM_CHOICE) "Custom" else resolutionText(it) },
+                settings?.resolution, close,
                 detail = {
                     when (it) {
                         standard -> "The default"
-                        DeviceScreen.AUTO -> "${resolutionText(automatic)}, the shape of this screen"
+                        CUSTOM_CHOICE -> "Type your own width and height"
                         in fitting -> "Fills this screen"
                         else -> null
                     }
                 },
-            ) { picked -> save { it.copy(resolution = picked) } }
+            ) { picked -> if (picked == CUSTOM_CHOICE) onSheet(Sheet.CUSTOM) else save { it.copy(resolution = picked) } }
+        }
+        Sheet.CUSTOM -> CustomSizeDialog(DeviceScreen.panel(LocalContext.current), settings?.resolution?.takeIf { it != DeviceScreen.AUTO && it != CUSTOM_CHOICE }.orEmpty(), close) { typed ->
+            close()
+            save { it.copy(resolution = typed) }
         }
         Sheet.LIMIT -> {
             val offered = if (settings?.wrapper == "dxml") listOf("off", "auto", "30", "45", "60", "90", "120") else listOf("off", "30", "45", "60", "90", "120")
@@ -789,3 +789,5 @@ private fun DeleteDialog(model: LibraryViewModel, game: Game, close: () -> Unit)
 }
 
 private val RESOLUTIONS = listOf("640x360", "800x600", "854x480", "960x544", "1024x768", "1280x720", "1280x800", "1560x720", "1600x900", "1920x1080")
+
+private const val CUSTOM_CHOICE = "custom"

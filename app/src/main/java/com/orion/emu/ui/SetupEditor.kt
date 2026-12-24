@@ -63,6 +63,8 @@ class SetupEditor(initial: Setup, val choices: SetupChoices, private val store: 
         listOfNotNull(note, "As the container has it".takeIf { setup.isGame && setup.inherited(option) == value }).joinToString(" · ").ifEmpty { null }
 }
 
+const val SIZE_CUSTOM_VALUE = "custom"
+
 /** One of a few values. [custom] adds a line for a value typed by hand. */
 class Custom(val title: String, val hint: String, val line: String, val accept: (String) -> String?)
 
@@ -79,6 +81,7 @@ fun SetupEditor.Pick(
     mark: Mark? = null,
     variable: String? = EnvNames.line(EnvNames.of(option)),
     onPick: ((String) -> Unit)? = null,
+    onCustom: (() -> Unit)? = null,
 ) {
     val value = this[option]
     SettingRow(title, detail = detail, value = label(value), own = own(option), icon = icon, mark = mark, variable = variable, onClick = {
@@ -92,7 +95,10 @@ fun SetupEditor.Pick(
                 val shown = if (from.any { it.value == this@Pick[option] }) from else from + Choice(this@Pick[option], label(this@Pick[option]))
                 shown.forEach { choice ->
                     SettingRow(choice.label, Modifier.padStart(choice.value == this@Pick[option]), detail = note(option, choice.value, notes[choice.value]), onClick = {
-                        if (onPick != null) onPick(choice.value)
+                        if (choice.value == SIZE_CUSTOM_VALUE && onCustom != null) {
+                            close()
+                            onCustom()
+                        } else if (onPick != null) onPick(choice.value)
                         else {
                             set(option, choice.value)
                             close()
