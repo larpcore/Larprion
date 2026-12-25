@@ -1491,6 +1491,17 @@ void EGLRenderer::makeGradedShaders() {
         gradedDrawableShader->isValid() ? "ok" : "failed", gradedGsrShader ? (gradedGsrShader->isValid() ? "ok" : "failed") : "-", gradedRcasShader ? (gradedRcasShader->isValid() ? "ok" : "failed") : "-");
 }
 
+void EGLRenderer::setDisplayFilter(int mode, float sharpness) {
+    filterOverride = mode;
+    manualSharpness = sharpness;
+    requestRenderer();
+}
+
+void EGLRenderer::setScreenAlignment(int alignment) {
+    viewTransformation.alignY = alignment == 1 ? 0.0f : alignment == 2 ? 1.0f : 0.5f;
+    requestRenderer();
+}
+
 void EGLRenderer::setColorGrade(const float *values) {
     if (values == nullptr) {
         queueEvent([this] { gradeOn = false; });
