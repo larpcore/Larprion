@@ -50,6 +50,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -75,6 +76,8 @@ import com.orion.emu.ui.Icons
 import com.orion.emu.ui.Ink
 import com.orion.emu.ui.InkFaint
 import com.orion.emu.ui.OrionTheme
+import com.orion.emu.ui.LocalTheme
+import com.orion.emu.ui.ThemeBackground
 import com.orion.emu.ui.RoundButton
 import com.orion.emu.ui.Segmented
 import com.orion.emu.ui.SettingRow
@@ -130,6 +133,8 @@ class ControlsEditorActivity : ComponentActivity() {
             finish()
             return
         }
+        com.orion.emu.ui.ThemeStore.init(this)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(com.orion.emu.ui.ThemeStore.config.backgroundColor.toArgb()))
         setContent { OrionTheme { Editor(profile) { finish() } } }
     }
 
@@ -231,7 +236,13 @@ private fun EditorContent(
     BackHandler(setting) { setting = false }
     BackHandler(layoutMenu) { layoutMenu = false }
 
-    BoxWithConstraints(if (live) Modifier.fillMaxSize() else Modifier.fillMaxSize().nightSky()) {
+    val editorTheme = LocalTheme.current
+    val editorCustomBg = editorTheme.customBackground && java.io.File(editorTheme.backgroundImagePath).isFile
+    BoxWithConstraints(
+        if (live) Modifier.fillMaxSize()
+        else Modifier.fillMaxSize().then(if (!editorCustomBg && !editorTheme.gradientBackground) Modifier.nightSky() else Modifier),
+    ) {
+        if (!live) ThemeBackground(editorTheme)
         if (!live) AndroidView({ view }, Modifier.fillMaxSize())
 
         val element = selected

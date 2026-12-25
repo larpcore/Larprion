@@ -45,6 +45,8 @@ import com.orion.emu.ui.GlassButton
 import com.orion.emu.ui.Ink
 import com.orion.emu.ui.InkSoft
 import com.orion.emu.ui.Night
+import com.orion.emu.ui.LocalTheme
+import com.orion.emu.ui.ThemeBackground
 import com.orion.emu.ui.glass
 import com.orion.emu.ui.nightSky
 import kotlinx.coroutines.delay
@@ -80,7 +82,11 @@ fun LaunchScreen(launch: Launch, onMenu: () -> Unit = {}) {
                 contentScale = ContentScale.Crop,
             )
         } else {
-            Box(Modifier.fillMaxSize().nightSky())
+            // no hero art: your custom background (or gradient) shows, with the star sky only behind the stock look
+            val theme = LocalTheme.current
+            ThemeBackground(theme)
+            val customBg = theme.customBackground && File(theme.backgroundImagePath).isFile
+            if (!customBg && !theme.gradientBackground) Box(Modifier.fillMaxSize().nightSky())
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.38f to Color.Transparent, 1f to Color(0xF2000000))))
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xA6000000), 0.55f to Color.Transparent)))

@@ -176,9 +176,10 @@ fun OrionTheme(content: @Composable () -> Unit) {
     val assets = LocalContext.current.assets
     val base = remember { inter(assets) }
     val appContext = LocalContext.current.applicationContext
+    // loaded in the first composition, not after it: the stock theme must never flash before the saved one
+    remember(appContext) { ThemeStore.init(appContext) }
     val view = LocalView.current
     androidx.compose.runtime.SideEffect {
-        ThemeStore.init(appContext)
         val cfg = ThemeStore.config
         applyThemeColors(cfg)
         val activity = view.context as? android.app.Activity

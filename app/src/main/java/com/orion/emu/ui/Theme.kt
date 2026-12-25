@@ -526,7 +526,7 @@ fun ThemeBackground(config: ThemeConfig) {
             val builder = ImageRequest.Builder(context).data(it)
                 .memoryCacheKey(it.absolutePath + "_" + it.lastModified())
                 .diskCacheKey(it.absolutePath + "_" + it.lastModified())
-                .crossfade(false)
+                .crossfade(300)
             if (blurred) {
                 // under a blur nobody can tell half resolution from full, but the bitmap is a quarter the size
                 val metrics = context.resources.displayMetrics
