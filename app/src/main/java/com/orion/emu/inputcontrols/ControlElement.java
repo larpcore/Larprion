@@ -449,7 +449,24 @@ public class ControlElement {
     // a D-pad of four round arrow buttons. Each control's glass is drawn once into a bitmap (normal and pressed) and
     // only that bitmap is drawn per frame, so the gradients and blurs cost nothing while playing; there is no live
     // backdrop blur, which would cost GPU time on every frame.
-    private static final int[] GLASS_FACE_TINTS = {0xFF5CC24D, 0xFFE0473D, 0xFF3D87EB, 0xFFF5C229};  // A B X Y
+    // A B X Y tinted from the theme accent (A itself, B deeper, X lighter, Y palest) instead of fixed Xbox
+    // colours, so the buttons match the app's theme; stock amber shades when no theme is saved.
+    private static int faceTintsAccent;
+    private static int[] faceTintsCache;
+
+    private static int[] faceTints(android.content.Context context) {
+        int accent = com.orion.emu.widget.GlassPainter.accentColor(context);
+        if (faceTintsCache == null || faceTintsAccent != accent) {
+            faceTintsAccent = accent;
+            faceTintsCache = new int[]{
+                    accent,
+                    com.orion.emu.widget.GlassPainter.shade(accent, 1.05f, 0.80f),
+                    com.orion.emu.widget.GlassPainter.shade(accent, 0.85f, 1.18f),
+                    com.orion.emu.widget.GlassPainter.shade(accent, 0.55f, 1.35f),
+            };
+        }
+        return faceTintsCache;
+    }
     private static Typeface glassTypeface;
     private static final java.util.regex.Pattern WIDE_LABEL = java.util.regex.Pattern.compile("LB|RB|LT|RT|L1|R1|L2|R2");
     private static final java.util.regex.Pattern PILL_LABEL = java.util.regex.Pattern.compile("START|SELECT|MENU|VIEW|BACK|OPTIONS|SHARE");
@@ -479,7 +496,7 @@ public class ControlElement {
         return true;
     }
 
-    private void drawGlass(Canvas canvas, Paint paint, boolean pressed, float alpha, Binding b0, String label) {
+    private void drawGlass(Canvas canvas, Paint paint, boolean pressed, float alpha, Binding b0, String label, boolean drawHeldStickThumb, boolean drawInputState) {
         boolean button = type == Type.BUTTON;
         // a software canvas (the controls' own surface) cannot draw a bitmap that lives on the GPU
         boolean soft = !canvas.isHardwareAccelerated();
@@ -490,6 +507,7 @@ public class ControlElement {
 
         Rect box = getBoundingBox();
         float cx = box.centerX(), cy = box.centerY();
+        boolean visualSelected = drawInputState && selected;
         float rim = Math.max(1.5f, inputControlsView.getSnappingSize() * 0.06f * scale);
         if (glassTypeface == null)
             glassTypeface = com.orion.emu.widget.GlassPainter.typeface(inputControlsView.getContext().getAssets());
@@ -500,10 +518,11 @@ public class ControlElement {
         if (button) {
             int tint = 0;
             // by what the button presses, not by its letter: a keyboard A is not the pad's green one
-            if (b0 == Binding.GAMEPAD_BUTTON_A) tint = GLASS_FACE_TINTS[0];
-            else if (b0 == Binding.GAMEPAD_BUTTON_B) tint = GLASS_FACE_TINTS[1];
-            else if (b0 == Binding.GAMEPAD_BUTTON_X) tint = GLASS_FACE_TINTS[2];
-            else if (b0 == Binding.GAMEPAD_BUTTON_Y) tint = GLASS_FACE_TINTS[3];
+            int[] faceTints = faceTints(inputControlsView.getContext());
+            if (b0 == Binding.GAMEPAD_BUTTON_A) tint = faceTints[0];
+            else if (b0 == Binding.GAMEPAD_BUTTON_B) tint = faceTints[1];
+            else if (b0 == Binding.GAMEPAD_BUTTON_X) tint = faceTints[2];
+            else if (b0 == Binding.GAMEPAD_BUTTON_Y) tint = faceTints[3];
 
             // Madeira's shapes by what the button is: shoulders wide (1.6 x 0.74), Start/Select small pills (1.2 x 0.5),
             // stick clicks small circles (0.8), the rest round; each fitted inside the control's own box. A button
@@ -535,55 +554,60 @@ public class ControlElement {
             }
             // Madeira labels every button with text (START / SELECT, LB, A ...).
             String text = getDisplayText();
-            if (glassChanged(w, h, (int) radius, tint, (int) alpha * 2 + (pill ? 1 : 0), selected, text))
+            int base = com.orion.emu.widget.GlassPainter.cardColor(inputControlsView.getContext());
+            if (glassChanged(w, h, (int) radius, tint != 0 ? tint : base, (int) alpha * 2 + (pill ? 1 : 0), visualSelected, text))
                 recycleGlassCache();
             int state = pressed ? 1 : 0;
             if (glassCache[state] == null)
-                glassCache[state] = keep(makeGlass(w, h, radius, tint, pressed, alpha, text, pill));
+                glassCache[state] = keep(makeGlass(w, h, radius, tint, pressed, alpha, text, pill, visualSelected));
             drawGlassBitmap(canvas, glassCache[state], cx, cy);
             return;
         }
 
         if (type == Type.RANGE_BUTTON) {
-            drawGlassKeys(canvas, paint, alpha, box);
+            drawGlassKeys(canvas, paint, alpha, box, drawInputState);
             return;
         }
 
         if (type == Type.TRACKPAD) {
-            if (glassChanged(box.width(), box.height(), 0, 0, (int) alpha, selected, "trackpad"))
+            if (glassChanged(box.width(), box.height(), com.orion.emu.widget.GlassPainter.cardColor(inputControlsView.getContext()), 0, (int) alpha, visualSelected, "trackpad"))
                 recycleGlassCache();
             if (glassCache[0] == null)
-                glassCache[0] = keep(makeGlass(box.width(), box.height(), box.height() * 0.18f, 0, false, alpha, null, false));
+                glassCache[0] = keep(makeGlass(box.width(), box.height(), box.height() * 0.18f, 0, false, alpha, null, false, visualSelected));
             drawGlassBitmap(canvas, glassCache[0], cx, cy);
             return;
         }
 
         if (type == Type.STICK) {
             int d = box.height();
-            if (glassChanged(d, -1, 0, 0, (int) alpha, selected, "stick"))
+            if (glassChanged(d, -1, com.orion.emu.widget.GlassPainter.cardColor(inputControlsView.getContext()), 0, (int) alpha, visualSelected, "stick"))
                 recycleGlassCache();
             if (glassCache[0] == null)
-                glassCache[0] = keep(makeGlass(d, d, d * 0.5f, 0, false, alpha, null, false));
+                glassCache[0] = keep(makeGlass(d, d, d * 0.5f, 0, false, alpha, null, false, visualSelected));
             drawGlassBitmap(canvas, glassCache[0], cx, cy);
-            boolean held = currentPointerId != -1;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(glassWhite(alpha * (held ? 0.65f : 0.38f)));
-            canvas.drawCircle(getCurrentPosition().x, getCurrentPosition().y, d * 0.21f, paint);
+            boolean held = drawInputState && currentPointerId != -1;
+            if (!held || drawHeldStickThumb) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(held ? glassWhite(alpha * 0.65f)
+                        : ColorUtils.setAlphaComponent(com.orion.emu.widget.GlassPainter.accentColor(inputControlsView.getContext()),
+                                (int) Math.max(0f, Math.min(255f, alpha * 0.55f))));
+                canvas.drawCircle(drawInputState ? getCurrentPosition().x : cx, drawInputState ? getCurrentPosition().y : cy, d * 0.21f, paint);
+            }
             return;
         }
 
         // D-pad: four round buttons with an arrow each (up, right, down, left, as its states).
         float r = Math.min(box.width(), box.height()) * 0.19f;
         int d = Math.round(r * 2);
-        if (glassChanged(d, -2, 0, 0, (int) alpha, selected, "dpad"))
+        if (glassChanged(d, -2, com.orion.emu.widget.GlassPainter.cardColor(inputControlsView.getContext()), 0, (int) alpha, visualSelected, "dpad"))
             recycleGlassCache();
         for (int i = 0; i < 4; i++) {
             float px = i == 1 ? box.right - r : (i == 3 ? box.left + r : cx);
             float py = i == 0 ? box.top + r : (i == 2 ? box.bottom - r : cy);
-            boolean down = states[i];
+            boolean down = drawInputState && states[i];
             int state = down ? 1 : 0;
             if (glassCache[state] == null)
-                glassCache[state] = keep(makeGlass(d, d, d * 0.5f, 0, down, alpha, null, false));
+                glassCache[state] = keep(makeGlass(d, d, d * 0.5f, 0, down, alpha, null, false, visualSelected));
             drawGlassBitmap(canvas, glassCache[state], px, py);
             // Madeira's filled triangle (arrowtriangle.*.fill), about 40 % of the button.
             canvas.save();
@@ -605,15 +629,16 @@ public class ControlElement {
     }
 
     /** A row of keys: one round glass button for each key in sight; the one at the end fades as it scrolls away. */
-    private void drawGlassKeys(Canvas canvas, Paint paint, float alpha, Rect box) {
+    private void drawGlassKeys(Canvas canvas, Paint paint, float alpha, Rect box, boolean drawInputState) {
         boolean across = orientation == 0;
         float step = scroller.getElementSize();
         int d = Math.round(Math.min(step, across ? box.height() : box.width()) * 0.9f);
-        if (glassChanged(d, -3, 0, 0, (int) alpha, selected, "keys"))
+        boolean visualSelected = drawInputState && selected;
+        if (glassChanged(d, -3, 0, 0, (int) alpha, visualSelected, "keys"))
             recycleGlassCache();
         Range range = getRange();
-        byte[] shown = scroller.getRangeIndex();
-        float start = (across ? box.left : box.top) - (scroller.getScrollOffset() % step);
+        byte[] shown = drawInputState ? scroller.getRangeIndex() : new byte[] { 0, (byte) (getBindingCount() + 1) };
+        float start = (across ? box.left : box.top) - (drawInputState ? scroller.getScrollOffset() % step : 0);
         for (int i = shown[0]; i < shown[1]; i++, start += step) {
             float from = across ? box.left : box.top, to = across ? box.right : box.bottom;
             float visible = (Math.min(to, start + step) - Math.max(from, start)) / step;
@@ -621,10 +646,10 @@ public class ControlElement {
             visible = Math.min(1f, visible);
             int index = i % range.max;
             if (index < 0) index += range.max;
-            boolean down = scroller.getPressedKey() == index;
+            boolean down = drawInputState && scroller.getPressedKey() == index;
             int state = down ? 1 : 0;
             if (glassCache[state] == null)
-                glassCache[state] = keep(makeGlass(d, d, d * 0.5f, 0, down, alpha, null, false));
+                glassCache[state] = keep(makeGlass(d, d, d * 0.5f, 0, down, alpha, null, false, visualSelected));
             float kx = across ? start + step * 0.5f : box.centerX();
             float ky = across ? box.centerY() : start + step * 0.5f;
             canvas.save();
@@ -675,13 +700,18 @@ public class ControlElement {
 
     // One control's glass, w x h with a margin for its shadow; pressed: 92 % of the size, a little brighter.
     private Bitmap makeGlass(int w, int h, float radius, int tint, boolean pressed, float alpha, String text, boolean pill) {
+        return makeGlass(w, h, radius, tint, pressed, alpha, text, pill, selected);
+    }
+
+    private Bitmap makeGlass(int w, int h, float radius, int tint, boolean pressed, float alpha, String text, boolean pill, boolean visualSelected) {
         int m = glassMargin(w, h);
         Bitmap bitmap = Bitmap.createBitmap(Math.max(1, w + m * 2), Math.max(1, h + m * 2), Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bitmap);
         float cx = m + w * 0.5f, cy = m + h * 0.5f;
         if (pressed) c.scale(0.92f, 0.92f, cx, cy);
         RectF rect = new RectF(m, m, m + w, m + h);
-        com.orion.emu.widget.GlassPainter.paint(c, rect, radius, tint, alpha, pressed, selected);
+        com.orion.emu.widget.GlassPainter.paint(c, rect, radius, tint, alpha, pressed, visualSelected,
+                com.orion.emu.widget.GlassPainter.cardColor(inputControlsView.getContext()));
 
         if (text != null && !text.isEmpty())
             drawGlassLabel(c, new Paint(Paint.ANTI_ALIAS_FLAG), text, rect, pressed, alpha, pill);
@@ -708,8 +738,17 @@ public class ControlElement {
 
 
     public void draw(Canvas canvas) {
+        draw(canvas, true, true);
+    }
+
+    public void draw(Canvas canvas, boolean drawHeldStickThumb) {
+        draw(canvas, drawHeldStickThumb, true);
+    }
+
+    public void draw(Canvas canvas, boolean drawHeldStickThumb, boolean drawInputState) {
         boolean pressed = false;
         for (boolean state : states) {
+            if (!drawInputState) break;
             if (state) {
                 pressed = true;
                 break;
@@ -718,7 +757,7 @@ public class ControlElement {
 
         // the whole look follows the player's opacity; only a tenth stays, so that a button is never lost
         float alpha = Math.max(inputControlsView.getOverlayOpacity(), 0.1f) * 255.0f;
-        drawGlass(canvas, inputControlsView.getPaint(), pressed, alpha, getBindingAt(0), type == Type.BUTTON ? getDisplayUpper() : "");
+        drawGlass(canvas, inputControlsView.getPaint(), pressed, alpha, getBindingAt(0), type == Type.BUTTON ? getDisplayUpper() : "", drawHeldStickThumb, drawInputState);
     }
 
     public JSONObject toJSONObject() {
@@ -927,8 +966,6 @@ public class ControlElement {
                         this.states[i] = states[i];
                     }
                 }
-
-                inputControlsView.invalidateElement(this);
             }
             else if (type == Type.TRACKPAD) {
                 // Check if gamepad bindings - use unified handling
@@ -1071,6 +1108,10 @@ public class ControlElement {
             currentPosition = new PointF(x, y); // Initialize to the center (same as outer circle)
         }
         return currentPosition;
+    }
+
+    public boolean isTouchActive() {
+        return currentPointerId != -1;
     }
 
     // New setter for current position to allow resetting

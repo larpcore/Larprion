@@ -1345,6 +1345,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             if (!own("orionTouchMouse").isEmpty()) xServer.setMouseDisabled(!own("orionTouchMouse").equals("1"));
             if (!own("orionButtons").isEmpty()) setButtonsShown(own("orionButtons").equals("1"));
             if (!own("orionHaptics").isEmpty()) inputControlsView.setHapticsOverride(own("orionHaptics").equals("1"));
+            if (!own("orionTouchPerformance").isEmpty()) inputControlsView.setPerformanceMode(own("orionTouchPerformance").equals("1"));
             if (winHandler != null) winHandler.setPhoneRumble(phoneRumble());
             try {
                 if (!own("orionMouseSpeed").isEmpty()) mouseSpeed = Float.parseFloat(own("orionMouseSpeed"));
@@ -1408,7 +1409,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         return new Controls(profiles, current != null ? current.id : null, inputControlsView.isShowTouchscreenControls(),
                 autoHideControls(), ownFlag("orionHaptics", preferences.getBoolean("touchscreen_haptics_enabled", false)),
                 inputControlsView.isDynamicJoysticks(), !xServer.isMouseDisabled(), xServer.isRelativeMouseMovement(), menuByController(),
-                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble());
+                preferences.getBoolean("hide_touch_with_external_input", true), mouseSpeed, phoneRumble(), inputControlsView.isPerformanceMode());
     }
 
     @Override
@@ -1477,6 +1478,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     public void setHaptics(boolean on) {
         inputControlsView.setHapticsOverride(on);
         if (!keep("orionHaptics", on ? "1" : "0")) preferences.edit().putBoolean("touchscreen_haptics_enabled", on).apply();
+    }
+
+    @Override
+    public void setPerformanceMode(boolean on) {
+        inputControlsView.setPerformanceMode(on);
+        if (!keep("orionTouchPerformance", on ? "1" : "0"))
+            preferences.edit().putBoolean("touch_controls_performance_mode", on).apply();
     }
 
     @Override

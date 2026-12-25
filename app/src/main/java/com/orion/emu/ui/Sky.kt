@@ -238,16 +238,16 @@ private fun DrawScope.constellation(time: Long, seconds: Double, observer: Astro
     }
 }
 
-/** The sky behind every screen. It moves only while it is on the screen, thirty times a second. */
+/** The sky behind every screen. It moves only while it is on the screen, at the display's frame rate. */
 @Composable
-fun OrionSky(modifier: Modifier = Modifier) {
+fun OrionSky(modifier: Modifier = Modifier, frameMs: Long = 16_700_000L) {
     val context = LocalContext.current
     val observer = remember { Astronomy.observer() }
     // a phone with animations turned off gets the sky at rest
     val still = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     var frame by remember { mutableLongStateOf(0L) }
-    if (!still) LaunchedEffect(Unit) {
-        while (true) withFrameNanos { if (it - frame >= 31_000_000L) frame = it }
+    if (!still) LaunchedEffect(frameMs) {
+        while (true) withFrameNanos { if (it - frame >= frameMs) frame = it }
     }
     Box(modifier) {
         Box(Modifier.fillMaxSize().backdrop())

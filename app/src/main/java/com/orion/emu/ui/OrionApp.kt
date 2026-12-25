@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
@@ -42,9 +43,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -83,6 +86,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -94,6 +98,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -102,6 +107,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 import kotlinx.coroutines.delay
 
 /** The scopes a screen needs to hand a picture on to the next one; [flies] is false once a finger has come down mid-way. */
@@ -113,25 +119,33 @@ val LocalShared = compositionLocalOf<Shared?> { null }
 @Composable
 fun Modifier.sharedArt(@Suppress("UNUSED_PARAMETER") key: String): Modifier = this
 
-private val Ease = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+// Material's emphasized decelerate: quick off the mark, a long soft landing - the curve page moves feel silkiest on.
+private val Ease = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
+/** Page and tab moves ride a near-critical spring: no hard start or stop, and a shorter travel than the old tweens. */
 private fun forward(): ContentTransform =
-    (slideInHorizontally(tween(420, easing = Ease)) { it / 7 } + fadeIn(tween(300, delayMillis = 40))) togetherWith
-        (slideOutHorizontally(tween(420, easing = Ease)) { -it / 12 } + fadeOut(tween(180)))
+    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
+        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeOut(tween(160)))
 
 private fun backward(): ContentTransform =
-    (slideInHorizontally(tween(420, easing = Ease)) { -it / 12 } + fadeIn(tween(300, delayMillis = 40))) togetherWith
-        (slideOutHorizontally(tween(420, easing = Ease)) { it / 7 } + fadeOut(tween(180)))
+    (slideInHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { -it / 18 } + fadeIn(tween(240, delayMillis = 20))) togetherWith
+        (slideOutHorizontally(spring(0.9f, Spring.StiffnessMediumLow)) { it / 10 } + fadeOut(tween(160)))
 
 @Composable
 fun OrionApp(model: LibraryViewModel, host: Host) {
-    val haze = remember { HazeState() }
+    val theme = LocalTheme.current
+    val haze = SharedHaze
     val saved = rememberSaveableStateHolder()
     // runtimes that were downloading while the player was elsewhere are installed when the player is back
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    // while a game (or any other activity) covers this UI, its expensive layers are not composed at all:
+    // the full-screen haze backdrop, the sky and the snowfall release their buffers instead of holding
+    // them hostage for the whole session; they rebuild on return, when nobody can tell the difference
+    var resumed by remember { mutableStateOf(true) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            resumed = true
             com.orion.emu.library.RuntimeDownloads.watching = true
             try {
                 com.orion.emu.library.RuntimeDownloads.state.collect { job ->
@@ -141,18 +155,19 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                     }
                 }
             } finally {
+                resumed = false
                 com.orion.emu.library.RuntimeDownloads.watching = false
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Night).onFocusChanged { Pad.anyFocus = it.hasFocus }.focusGroup()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(theme.backgroundColor).onFocusChanged { Pad.anyFocus = it.hasFocus }.focusGroup()) {
         val screen = Screenful(maxWidth, maxHeight)
         val landscape = screen.sideways
         val direction = LocalLayoutDirection.current
         val safe = WindowInsets.safeDrawing.asPaddingValues()
         // lists scroll beneath the system bars and the floating dock; this keeps their ends reachable
         val dock = PaddingValues(
-            start = safe.calculateStartPadding(direction) + if (landscape) 74.dp + screen.gutter else screen.gutter,
+            start = safe.calculateStartPadding(direction) + if (landscape) 66.dp + screen.gutter else screen.gutter,
             end = safe.calculateEndPadding(direction) + screen.gutter,
             top = safe.calculateTopPadding() + 12.dp,
             bottom = safe.calculateBottomPadding() + PadRoom + if (landscape) 16.dp else if (screen.tiny) 84.dp else 100.dp,
@@ -162,10 +177,18 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
             if (model.stack.size > 1) model.back() else model.tab = 0
         }
 
-        CompositionLocalProvider(LocalScreenful provides screen) {
-        // outside what the dock blurs, so that the moving sky does not make the blur work all the time
-        OrionSky(Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().haze(haze)) {
+        CompositionLocalProvider(LocalScreenful provides screen, LocalHazeActive provides resumed) {
+        // the background layers get their own haze capture, which blurred cards (further down, as siblings,
+        // never descendants of this node) sample; the moving sky is outside what the dock blurs, so that
+        // the dock's blur does not have to follow it all the time
+        val customBg = theme.customBackground && java.io.File(theme.backgroundImagePath).isFile
+        Box(Modifier.fillMaxSize().haze(BackdropHaze)) {
+            ThemeBackground(theme)
+            // with blurred cards the sky sits inside their backdrop capture: repainting it at full frame
+            // rate forces a full re-blur every frame, so it ticks at ~15fps then (stars barely move)
+            if (resumed && !customBg && !theme.gradientBackground) OrionSky(Modifier.fillMaxSize(), frameMs = if (theme.cardBlur) 66_700_000L else 16_700_000L)
+        }
+        Box(Modifier.fillMaxSize().then(if (resumed) Modifier.haze(haze) else Modifier).motionBlurred(model.stack.last().toString())) {
             var depth by remember { mutableStateOf(model.stack.size) }
             val goingBack = model.stack.size < depth
             LaunchedEffect(model.stack.size) { depth = model.stack.size }
@@ -196,6 +219,7 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
                         Screen.Components -> ComponentsScreen(model, host)
                         Screen.Updates -> UpdatesScreen(model, host)
                         Screen.Preferences -> PreferencesScreen(model, host)
+                        Screen.ThemeSettings -> ThemeSettingsScreen(model, host)
                         is Screen.Layout -> LayoutScreen(model, page.id)
                         is Screen.Controller -> ControllerScreen(model, page.layoutId, page.id, page.name)
                         is Screen.Presets -> PresetsScreen(model, host, page.emulator)
@@ -206,14 +230,15 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
             }
         }
 
-        Snowfall(model.snowfall, Modifier.fillMaxSize())
+        if (resumed) Snowfall(model.snowfall, Modifier.fillMaxSize())
 
         AnimatedVisibility(
             model.stack.last() == Screen.Home,
             Modifier.align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter),
-            enter = if (landscape) slideInHorizontally(spring(0.8f, Spring.StiffnessMediumLow)) { -it * 2 } + fadeIn()
-            else slideInVertically(spring(0.8f, Spring.StiffnessMediumLow)) { it * 2 } + fadeIn(),
-            exit = if (landscape) slideOutHorizontally { -it * 2 } + fadeOut() else slideOutVertically { it * 2 } + fadeOut(),
+            enter = if (landscape) slideInHorizontally(spring(0.92f, Spring.StiffnessMediumLow)) { -it * 2 } + fadeIn()
+            else slideInVertically(spring(0.92f, Spring.StiffnessMediumLow)) { it * 2 } + fadeIn(),
+            exit = if (landscape) slideOutHorizontally(spring(0.92f, Spring.StiffnessMediumLow)) { -it * 2 } + fadeOut()
+            else slideOutVertically(spring(0.92f, Spring.StiffnessMediumLow)) { it * 2 } + fadeOut(),
         ) {
             Dock(model.tab, landscape, haze, onTab = { model.tab = it }, onAdd = { model.open(Screen.Add) })
         }
@@ -244,11 +269,11 @@ fun OrionApp(model: LibraryViewModel, host: Host) {
 private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, padding: PaddingValues) {
     val saved = rememberSaveableStateHolder()
     AnimatedContent(
-        model.tab, Modifier.fillMaxSize(),
+        model.tab, Modifier.fillMaxSize().motionBlurred(model.tab),
         transitionSpec = {
             val side: AnimatedContentTransitionScope.SlideDirection =
                 if (targetState > initialState) AnimatedContentTransitionScope.SlideDirection.Start else AnimatedContentTransitionScope.SlideDirection.End
-            (slideIntoContainer(side, tween(360, easing = Ease)) { it / 10 } + fadeIn(tween(260, delayMillis = 60))) togetherWith fadeOut(tween(120))
+            (slideIntoContainer(side, spring(0.88f, Spring.StiffnessMediumLow)) { it / 12 } + fadeIn(tween(220, delayMillis = 30))) togetherWith fadeOut(tween(140))
         },
         label = "tab",
     ) { tab ->
@@ -264,36 +289,156 @@ private fun Home(model: LibraryViewModel, host: Host, landscape: Boolean, paddin
     }
 }
 
-/** Library, controls and settings as icons on a floating glass bar, with the button that adds a game beside it. */
+/** Library, controls and settings as icons on a floating glass bar, with the button that adds a game beside it.
+ * The bar is themed: liquid glass blur, corner, size and glow come from the theme, and it can be swiped sideways
+ * (up and down on a sideways phone) to change tabs, with the pill following the finger and stretching in glass. */
 @Composable
 private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int) -> Unit, onAdd: () -> Unit) {
+    val theme = LocalTheme.current
     val items = listOf(Icons.Home to "Library", Icons.Gamepad to "Controls", Icons.Gear to "Settings")
     val small = LocalScreenful.current.tiny
-    val step = if (small) 40.dp else 50.dp
+    // a sideways phone has little height: the vertical bar gets a smaller step so it doesn't eat two-thirds of the screen
+    val step = (if (landscape) (if (small) 36.dp else 44.dp) else (if (small) 40.dp else 50.dp)) * theme.tabSizeScale
     val view = LocalView.current
-    val at by animateDpAsState(step * selected, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow), label = "dock")
-    val shape = RoundedCornerShape(30.dp)
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(theme.tabCornerDp.dp)
+    // The pill's offset from its tab, in dp. While a finger drags it is snapped 1:1 to the finger
+    // (rubber-banded past the bar's ends); on release it springs home while the selector springs to
+    // the tab nearest where the pill stopped - the pill glides from the finger to its tab, Liquid-Glass style.
+    val dragAnim = remember { Animatable(0f) }
+    var dragDp by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    // snapTo/animateTo may not be called from the gesture's restricted scope, so the Animatable is driven
+    // from here: while dragging it snaps to the finger's offset each move; on release it springs home.
+    LaunchedEffect(dragging, dragDp) {
+        if (dragging) dragAnim.snapTo(dragDp)
+        else if (dragAnim.value != 0f) dragAnim.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+    }
+    val at by animateDpAsState(step * selected, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "dock")
+    val pillCenter = at + step / 2 + dragAnim.value.dp
+    val nearestByCenter = kotlin.math.floor(pillCenter.value / step.value.coerceAtLeast(1f)).toInt().coerceIn(0, items.lastIndex)
+    val offNearest = if (step.value > 0f) kotlin.math.abs(pillCenter.value - (nearestByCenter * step.value + step.value / 2)) / step.value else 0f
+    // the pill stretches with its own setting, whatever the bar's liquid glass is doing
+    val stretch = (1f + offNearest * theme.pillStretch * 0.9f).coerceAtMost(1.45f)
+    val pillPaint = when (theme.pillColorMode) {
+        "White" -> Color.White
+        "Black" -> Color.Black
+        "Custom" -> Color(theme.pillColor)
+        else -> theme.accentColor
+    }
+    val pill = step * stretch
+    val pillPos = (pillCenter - pill / 2).coerceIn(0.dp, (step * 3 - pill).coerceAtLeast(0.dp))
+
+    // A hand-rolled drag on the Initial pass: it sees every finger-down before the tab icons do, so their
+    // tap handling can't starve it (the stock detectors lose to clickable children here, which left swipes
+    // doing nothing and the pill stranded mid-drag when a gesture was cancelled at the bar's ends).
+    // Nothing is consumed until the finger passes touch slop, so plain taps still reach the icons untouched.
+    // The pill tracks the finger across the whole bar; where it stops decides the tab (nearest slot, with a
+    // little velocity projection so flicks carry).
+    val swipe: Modifier = if (!theme.swipeableTabBar) Modifier else Modifier.pointerInput(selected, landscape, step) {
+        fun rubber(pos: Float): Float {
+            val maxPos = step.value * items.lastIndex
+            return when {
+                pos < 0f -> pos * 0.22f
+                pos > maxPos -> maxPos + (pos - maxPos) * 0.22f
+                else -> pos
+            }
+        }
+        awaitEachGesture {
+            try {
+                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                var total = 0f
+                var lastTotal = 0f
+                var lastTime = down.uptimeMillis
+                var velocity = 0f
+                var active = false
+                gesture@ while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.changedToUpIgnoreConsumed()) {
+                        if (active) {
+                            val base = at.value
+                            val projected = base + dragAnim.value + velocity * 0.10f / density.density
+                            val nearest = kotlin.math.floor(projected / step.value.coerceAtLeast(1f)).toInt().coerceIn(0, items.lastIndex)
+                            val cur = selected
+                            active = false
+                            dragging = false
+                            total = 0f
+                            if (nearest != cur) onTab(nearest)
+                        }
+                        break@gesture
+                    }
+                    if (!change.pressed) break
+                    val delta = if (landscape) change.position.y - change.previousPosition.y else change.position.x - change.previousPosition.x
+                    total += delta
+                    if (!active && kotlin.math.abs(total) > viewConfiguration.touchSlop) {
+                        active = true
+                        dragging = true
+                    }
+                    if (active) {
+                        change.consume()
+                        val now = change.uptimeMillis
+                        if (now > lastTime) {
+                            val instant = (total - lastTotal) / (now - lastTime) * 1000f
+                            velocity = velocity * 0.7f + instant * 0.3f
+                            lastTotal = total; lastTime = now
+                        }
+                        val raw = with(density) { total.toDp().value }
+                        dragDp = rubber(at.value + raw) - at.value
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                dragging = false
+                throw cancelled
+            }
+        }
+    }
 
     @Composable
     fun bar() {
-        Box(Modifier.onFocusChanged { Pad.dockFocus = it.hasFocus }.focusGroup().frosted(haze, shape).padding(if (small) 4.dp else 5.dp)) {
+        val glow = if (theme.tabBarGlow) Modifier.shadow(22.dp, shape, spotColor = theme.accentColor.copy(alpha = 0.55f), ambientColor = theme.accentColor.copy(alpha = 0.35f)) else Modifier
+        val body = glow.onFocusChanged { Pad.dockFocus = it.hasFocus }.focusGroup()
+        val glassy = if (theme.liquidGlass) body.frosted(
+            haze, shape, blurDp = theme.glassBlurDp, tintAlpha = theme.glassTintAlpha,
+            tintColor = theme.cardColor.copy(alpha = 1f), backgroundColor = theme.backgroundColor, highlight = theme.glassHighlight,
+        ) else body.shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape).background(theme.cardColor.copy(alpha = 0.97f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f + theme.glassHighlight * 0.3f), shape)
+        Box(glassy.then(swipe).padding(if (small) 4.dp else 5.dp)) {
+            // the pill's own look: style, border and glow come from its settings, not the bar's
+            val pillBorder = when (theme.pillStyle) {
+                "Outline" -> Modifier.border(1.5.dp, pillPaint.copy(alpha = theme.tabIndicatorAlpha), CircleShape)
+                "Glass" -> Modifier.border(1.dp, Color.White.copy(alpha = 0.25f + theme.glassHighlight * 0.5f), CircleShape)
+                else -> Modifier.border(1.dp, Color.White.copy(alpha = if (theme.liquidGlass) 0.15f + theme.glassHighlight * 0.5f else 0f), CircleShape)
+            }
+            val pillFill: Modifier = when (theme.pillStyle) {
+                "Outline" -> Modifier
+                "Glass" -> Modifier.hazeChild(haze, CircleShape, dev.chrisbanes.haze.HazeStyle(backgroundColor = theme.backgroundColor, tints = listOf(dev.chrisbanes.haze.HazeTint(pillPaint.copy(alpha = theme.tabIndicatorAlpha))), blurRadius = theme.glassBlurDp.dp, noiseFactor = 0.03f))
+                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f + theme.tabIndicatorAlpha * 0.3f), Color.White.copy(alpha = 0.14f))))
+                "Gradient" -> Modifier.background(Brush.linearGradient(listOf(pillPaint.lightened(0.15f).copy(alpha = theme.tabIndicatorAlpha), pillPaint.darkened(0.10f).copy(alpha = theme.tabIndicatorAlpha))))
+                else -> Modifier.background(pillPaint.copy(alpha = theme.tabIndicatorAlpha))
+            }
             Box(
-                Modifier.offset(x = if (landscape) 0.dp else at, y = if (landscape) at else 0.dp)
-                    .size(step).clip(CircleShape).background(Color(0x30FFFFFF)),
+                Modifier.offset(x = if (landscape) 0.dp else pillPos, y = if (landscape) pillPos else 0.dp)
+                    .size(if (landscape) step else pill, if (landscape) pill else step)
+                    .then(if (theme.pillGlow) Modifier.shadow(20.dp, CircleShape, spotColor = pillPaint.copy(alpha = 0.7f), ambientColor = pillPaint.copy(alpha = 0.5f)) else Modifier)
+                    .clip(CircleShape).then(pillFill).then(pillBorder),
             )
-            val choose = { i: Int -> if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
-            if (landscape) Column { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step) { choose(i) } } }
-            else Row { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step) { choose(i) } } }
+            val choose = { i: Int -> dragging = false; if (i != selected) Feel.play(view, Feel.Cue.SELECT); onTab(i) }
+            if (landscape) Column { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, theme.accentColor) { choose(i) } } }
+            else Row { items.forEachIndexed { i, (icon, label) -> DockItem(icon, label, i == selected, step, theme.accentColor) { choose(i) } } }
         }
     }
 
     @Composable
     fun add() {
+        val accent = theme.accentColor
         Box(
             Modifier.pressable(scale = 0.88f, onClick = onAdd).size(step + 4.dp)
-                .shadow(18.dp, CircleShape, spotColor = AmberDeep, ambientColor = AmberDeep).clip(CircleShape).background(AccentBrush),
+                .shadow(18.dp, CircleShape, spotColor = if (theme.tabBarGlow) accent.copy(alpha = 0.6f) else AmberDeep, ambientColor = if (theme.tabBarGlow) accent.copy(alpha = 0.4f) else AmberDeep)
+                .clip(CircleShape).background(Brush.verticalGradient(listOf(accent.lightened(0.16f), accent.darkened(0.04f)))),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Plus, "Add a game", Modifier.size(25.dp), tint = OnAmber) }
+        ) { Icon(Icons.Plus, "Add a game", Modifier.size(25.dp), tint = onColor(accent)) }
     }
 
     val insets = Modifier.padding(WindowInsets.safeDrawing.asPaddingValues())
@@ -303,7 +448,7 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
             add()
         }
     } else {
-        Row(insets.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(insets.padding(bottom = theme.tabMarginDp.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             bar()
             add()
         }
@@ -311,10 +456,10 @@ private fun Dock(selected: Int, landscape: Boolean, haze: HazeState, onTab: (Int
 }
 
 @Composable
-private fun DockItem(icon: ImageVector, label: String, selected: Boolean, size: Dp, onClick: () -> Unit) {
-    val lift by animateDpAsState(size * if (selected) 0.47f else 0.42f, spring(dampingRatio = 0.55f), label = "icon")
+private fun DockItem(icon: ImageVector, label: String, selected: Boolean, size: Dp, tint: Color = Amber, onClick: () -> Unit) {
+    val lift by animateDpAsState(size * if (selected) 0.47f else 0.42f, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium), label = "icon")
     Box(Modifier.size(size).pressable(scale = 0.86f, role = Role.Tab, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(lift), tint = if (selected) Amber else InkSoft)
+        Icon(icon, label, Modifier.size(lift), tint = if (selected) tint else InkSoft)
     }
 }
 
@@ -477,6 +622,9 @@ fun ScreenTitle(
     mark: ImageVector? = null, actions: @Composable () -> Unit = {},
 ) {
     val screen = LocalScreenful.current
+    // the title stands on the background (sky or picture), so its ink is picked against that, not the cards
+    val onBg = onColor(LocalTheme.current.backgroundColor)
+    val headingInk = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else onBg
     // where there is little height, the title takes less of it
     val short = screen.tiny || screen.shallow
     Row(modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -490,14 +638,14 @@ fun ScreenTitle(
             val large = if (short) type.headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp) else type.displaySmall.copy(fontSize = 30.sp, lineHeight = 36.sp)
             val style = if (onBack == null) large.copy(fontWeight = FontWeight.Bold, letterSpacing = if (com.orion.emu.i18n.Tr.current.rtl) 0.sp else (-0.8).sp) else type.titleLarge
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (mark != null) Icon(mark, null, Modifier.padding(end = 10.dp).size(24.dp), tint = Ink)
-                Text(title, Modifier.weight(1f, fill = false), color = Ink, style = style.copy(shadow = Halo), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (mark != null) Icon(mark, null, Modifier.padding(end = 10.dp).size(24.dp), tint = headingInk)
+                Text(title, Modifier.weight(1f, fill = false), color = headingInk, style = style.copy(shadow = Halo), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (tally != null) Text(
                     tally, Modifier.padding(start = 10.dp).glass(CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
                     color = Amber, style = type.labelLarge, maxLines = 1,
                 )
             }
-            if (subtitle != null) Text(subtitle, color = InkSoft, style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, color = headingInk.copy(alpha = 0.68f), style = MaterialTheme.typography.bodyMedium.copy(shadow = Halo), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { actions() }
     }

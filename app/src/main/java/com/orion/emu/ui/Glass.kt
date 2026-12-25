@@ -130,23 +130,28 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeChild
 
 /** True black: the screen's pixels are off wherever nothing is. */
-val Night = Color(0xFF000000)
-val Amber = Color(0xFFFFAD66)
-val AmberLight = Color(0xFFFFD093)
-val AmberDeep = Color(0xFFFF9747)
-val OnAmber = Color(0xFF241204)
-val Ink = Color(0xFFF5F5F7)
-val InkSoft = Color(0xADEBEBF0)
-val InkFaint = Color(0x75EBEBF0)
+// The palette is snapshot state, not constants: OrionTheme rewrites it from the user's theme
+// (applyThemeColors), so the hundreds of places that read Amber/Ink/Night follow the theme immediately.
+var Night by mutableStateOf(Color(0xFF000000))
+var Amber by mutableStateOf(Color(0xFFFFAD66))
+var AmberLight by mutableStateOf(Color(0xFFFFD093))
+var AmberDeep by mutableStateOf(Color(0xFFFF9747))
+var OnAmber by mutableStateOf(Color(0xFF241204))
+var Ink by mutableStateOf(Color(0xFFF5F5F7))
+/** Ink for fills and scrims (glass gradients, unlit tiles, placeholders) - always derived from the card
+ * colour, never from the custom text colour, so picking a text colour does not tint backgrounds. */
+var SurfaceInk by mutableStateOf(Color(0xFFF5F5F7))
+var InkSoft by mutableStateOf(Color(0xADEBEBF0))
+var InkFaint by mutableStateOf(Color(0x75EBEBF0))
 val Danger = Color(0xFFFF7B72)
 
-val AccentBrush = Brush.verticalGradient(listOf(AmberLight, AmberDeep))
+val AccentBrush: Brush get() = Brush.verticalGradient(listOf(AmberLight, AmberDeep))
 /** Solid sheets: dialogs, the add panel, messages. */
-val SheetFill = Color(0xFF121214)
+var SheetFill by mutableStateOf(Color(0xFF121214))
 /** The in-game menu's glass: 62 % of its dark backing. */
-private val ThinFill = Color(0x9E101218)
-private val GlassFill = Brush.verticalGradient(listOf(Color(0x1AFFFFFF), Color(0x0CFFFFFF)))
-private val GlassEdge = Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x0DFFFFFF), Color(0x17FFFFFF)))
+private val ThinFill: Color get() = ThemeStore.config.cardColor.copy(alpha = 0.62f)
+private val GlassFill: Brush get() = Brush.verticalGradient(listOf(SurfaceInk.copy(alpha = 0.10f), SurfaceInk.copy(alpha = 0.047f)))
+private val GlassEdge: Brush get() = Brush.verticalGradient(listOf(SurfaceInk.copy(alpha = 0.22f), SurfaceInk.copy(alpha = 0.05f), SurfaceInk.copy(alpha = 0.09f)))
 
 /** The Material text styles in Inter, the face of the on-screen controls. */
 @OptIn(ExperimentalTextApi::class)
@@ -170,11 +175,32 @@ private fun inter(assets: AssetManager): Typography {
 fun OrionTheme(content: @Composable () -> Unit) {
     val assets = LocalContext.current.assets
     val base = remember { inter(assets) }
+    val appContext = LocalContext.current.applicationContext
+    val view = LocalView.current
+    androidx.compose.runtime.SideEffect {
+        ThemeStore.init(appContext)
+        val cfg = ThemeStore.config
+        applyThemeColors(cfg)
+        val activity = view.context as? android.app.Activity
+        if (activity != null) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            val lightBg = 0.299f * cfg.backgroundColor.red + 0.587f * cfg.backgroundColor.green + 0.114f * cfg.backgroundColor.blue > 0.6f
+            bars.isAppearanceLightStatusBars = lightBg
+            bars.isAppearanceLightNavigationBars = lightBg
+        }
+    }
+    val theme = ThemeStore.config
     // the language decides which way the screen reads, so Arabic and Persian mirror
-    CompositionLocalProvider(LocalLayoutDirection provides Tr.direction) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides Tr.direction,
+        LocalTheme provides theme,
+        LocalCard provides theme.cardColor,
+    ) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Amber, onPrimary = OnAmber, background = Night, onBackground = Ink, surface = Night, onSurface = Ink,
+            primary = theme.accentColor, onPrimary = onColor(theme.accentColor),
+            background = theme.backgroundColor, onBackground = smoothInkOn(theme.backgroundColor), surface = theme.backgroundColor, onSurface = smoothInkOn(theme.backgroundColor),
+            secondary = theme.accentColor.darkened(0.08f),
         ),
         typography = base.copy(
             displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = if (Tr.current.rtl) 0.sp else (-0.7).sp, fontSize = 28.sp, lineHeight = 34.sp),
@@ -194,16 +220,38 @@ fun OrionTheme(content: @Composable () -> Unit) {
 }
 
 /** What a pane is made of: solid enough that no star of the sky shows through behind its words. */
-private val CardBase = Color(0xF20A0A0C)
+// Read live from the theme, like the rest of the palette: glass() and the buttons built on it are everywhere,
+// and a frozen near-black here kept every option surface dark whatever theme was picked.
+private val CardBase: Color get() = ThemeStore.config.cardColor
 
 /** The cards' own backing; a page that lays them over a picture asks for a thinner one. */
 val LocalCard = compositionLocalOf { CardBase }
 
 /** Keeps words that stand on the open sky readable when a star passes behind them. */
-val Halo = Shadow(Night, Offset.Zero, 16f)
+val Halo: Shadow get() = Shadow(Night, Offset.Zero, 16f)
 
 /** Dialogs opened over a running game (the layout editor) are thin glass the game shows through, and do not darken it. */
 val LocalThinDialogs = compositionLocalOf { false }
+
+/** The haze state every frosted surface samples: the dock and glass pills, whose backdrop is the page content. */
+val SharedHaze = HazeState()
+
+/** A second haze state whose capture is only the background layers (sky / wallpaper). Blurred cards sample
+ * this one: they live inside the page content, so sampling the content capture would put hazeChild nodes
+ * inside a haze node - which Haze forbids (and crashes on). Cards are siblings of the backdrop box instead. */
+val BackdropHaze = HazeState()
+
+/** True only inside a window that actually hosts the haze capture (the library activity, while resumed) -
+ * blurred cards must never register haze areas in windows without one (dialogs, the controls editor). */
+val LocalHazeActive = compositionLocalOf { false }
+
+/** Frosted card glass: the backdrop, blurred and tinted with the card colour, under the usual glass sheen. */
+fun Modifier.blurredGlass(shape: Shape, theme: ThemeConfig): Modifier =
+    clip(shape)
+        .hazeChild(BackdropHaze, shape, HazeStyle(backgroundColor = theme.cardColor.copy(alpha = 1f), tints = listOf(HazeTint(theme.cardColor.copy(alpha = 0.45f))), blurRadius = theme.cardBlurDp.coerceIn(1f, 24f).dp, noiseFactor = 0f))
+        .background(theme.cardColor.copy(alpha = 0.55f))
+        .background(GlassFill)
+        .border(1.dp, GlassEdge, shape)
 
 /** A group of lines that lies on a pane already, so it draws no card of its own. */
 val LocalBare = compositionLocalOf { false }
@@ -215,11 +263,15 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), base: Color = CardB
 fun Modifier.glassEdge(shape: Shape): Modifier = border(1.dp, GlassEdge, shape)
 
 /** A floating pane that blurs what passes behind it (Android 12 and later; a darker tint before). */
-fun Modifier.frosted(state: HazeState, shape: Shape): Modifier = shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+fun Modifier.frosted(
+    state: HazeState, shape: Shape,
+    blurDp: Float = 30f, tintAlpha: Float = 0.54f, tintColor: Color = Color(0xFF121214),
+    backgroundColor: Color = Night, highlight: Float = 0.35f,
+): Modifier = shadow(18.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
     .clip(shape)
-    .hazeChild(state, shape, HazeStyle(backgroundColor = Night, tints = listOf(HazeTint(Color(0x8A121214))), blurRadius = 30.dp, noiseFactor = 0.03f))
+    .hazeChild(state, shape, HazeStyle(backgroundColor = backgroundColor, tints = listOf(HazeTint(tintColor.copy(alpha = tintAlpha))), blurRadius = blurDp.dp, noiseFactor = 0.03f))
     .background(GlassFill)
-    .border(1.dp, GlassEdge, shape)
+    .border(1.dp, SolidColor(Color.White.copy(alpha = 0.08f + highlight.coerceIn(0f, 1f) * 0.35f)), shape)
 
 /**
  * Whether the finger has sunk what it is on: a moment after it came down, so that a finger that is only starting a
@@ -274,7 +326,7 @@ fun Modifier.pressable(
     val own = remember { MutableInteractionSource() }
     @Suppress("NAME_SHADOWING") val source = source ?: own
     val down = sunk(source)
-    val size by animateFloatAsState(if (down) scale else 1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), label = "press")
+    val size by animateFloatAsState(if (down) scale else 1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "press")
     val focused by source.collectIsFocusedAsState()
     drawWithContent {
         drawContent()
@@ -291,18 +343,19 @@ fun Modifier.pressable(
 
 @Composable
 fun AccentButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val accent = LocalTheme.current.accentColor
     Row(
         modifier.pressable(enabled, ring = Color.White, onClick = onClick)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .shadow(10.dp, CircleShape, spotColor = AmberDeep, ambientColor = AmberDeep)
-            .clip(CircleShape).background(AccentBrush).heightIn(min = 44.dp).padding(horizontal = 20.dp),
+            .shadow(10.dp, CircleShape, spotColor = accent.darkened(0.08f), ambientColor = accent.darkened(0.08f))
+            .clip(CircleShape).background(Brush.verticalGradient(listOf(accent.lightened(0.16f), accent.darkened(0.04f)))).heightIn(min = 44.dp).padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(19.dp), tint = OnAmber)
+            Icon(icon, null, Modifier.size(19.dp), tint = onColor(accent))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, color = OnAmber, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+        Text(text, color = onColor(accent), style = MaterialTheme.typography.titleMedium, maxLines = 1)
     }
 }
 
@@ -323,7 +376,7 @@ fun ButtonRow(content: @Composable RowScope.() -> Unit) {
 fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Ink, enabled: Boolean = true, onArt: Boolean = false, onClick: () -> Unit) {
     Row(
         modifier.pressable(enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .glass(CircleShape, if (onArt) Color(0x73000000) else CardBase).heightIn(min = LocalButtonHeight.current).padding(horizontal = 14.dp),
+            .glass(CircleShape, if (onArt) LocalTheme.current.cardColor.copy(alpha = 0.55f) else CardBase).heightIn(min = LocalButtonHeight.current).padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -336,7 +389,7 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? 
 
 @Composable
 fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink, size: Dp = 40.dp, onArt: Boolean = false, onClick: () -> Unit) {
-    val base = if (onArt) Color(0x73000000) else CardBase
+    val base = if (onArt) LocalTheme.current.cardColor.copy(alpha = 0.55f) else CardBase
     Box(modifier.pressable(scale = 0.9f, onClick = onClick).size(size).glass(CircleShape, base), contentAlignment = Alignment.Center) {
         Icon(icon, label, Modifier.size(size * 0.5f), tint = tint)
     }
@@ -350,11 +403,11 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     // on a pane of glass (the in-game menu, the editor) it is as thin as the chips there
-    BoxWithConstraints(modifier.height(38.dp).glass(CircleShape, if (LocalBare.current) Color(0x40000000) else CardBase).padding(3.dp)) {
+    BoxWithConstraints(modifier.height(38.dp).glass(CircleShape, if (LocalBare.current) SurfaceInk.copy(alpha = 0.10f) else CardBase).padding(3.dp)) {
         val slot = if (options.size <= 3) maxWidth / options.size else maxOf(maxWidth / options.size, 102.dp)
         val total = slot * options.size
         val scrollable = total > maxWidth + 0.5.dp
-        val at by animateDpAsState(slot * safe, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), label = "pill")
+        val at by animateDpAsState(slot * safe, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow), label = "pill")
         LaunchedEffect(safe, scrollable, slot, maxWidth) {
             if (scrollable) {
                 val centerPx = with(density) { (slot * safe + slot / 2 - maxWidth / 2).toPx() }.toInt().coerceAtLeast(0)
@@ -403,8 +456,8 @@ fun Chip(text: String, modifier: Modifier = Modifier, strong: Boolean = false) {
 @Composable
 fun Toggle(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     val view = LocalView.current
-    val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "knob")
-    val track by animateColorAsState(if (checked) AmberDeep else Color(0x33FFFFFF), label = "track")
+    val at by animateDpAsState(if (checked) 20.dp else 2.dp, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium), label = "knob")
+    val track by animateColorAsState(if (checked) LocalTheme.current.accentColor.darkened(0.08f) else Color(0x33FFFFFF), label = "track")
     Box(modifier.size(46.dp, 28.dp).pressable(scale = 0.94f, role = Role.Switch) {
         Feel.play(view, if (checked) Feel.Cue.OFF else Feel.Cue.ON)
         onChange(!checked)
@@ -467,7 +520,7 @@ fun SettingRow(
 /** The small square an icon sits in; lit amber where a game keeps its own value. */
 @Composable
 fun IconTile(icon: ImageVector, lit: Boolean = false, modifier: Modifier = Modifier) {
-    Box(modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) Color(0x38FFAD66) else Color(0x14FFFFFF)), contentAlignment = Alignment.Center) {
+    Box(modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(if (lit) Amber.copy(alpha = 0.22f) else SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(18.dp), tint = if (lit) Amber else InkSoft)
     }
 }
@@ -483,7 +536,7 @@ private fun NameAndValue(title: String, value: String?, detail: String?, variabl
             Row(Modifier.layoutId("title"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, Modifier.weight(1f, fill = false), color = Ink, style = MaterialTheme.typography.bodyLarge)
                 if (tag != null) Text(
-                    tag, Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x38FFAD66)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    tag, Modifier.clip(RoundedCornerShape(6.dp)).background(Amber.copy(alpha = 0.22f)).padding(horizontal = 7.dp, vertical = 2.dp),
                     color = Amber, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                 )
             }
@@ -536,9 +589,12 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
     Column(modifier.fillMaxWidth()) {
         if (title != null) Text(
             com.orion.emu.i18n.Tr.t(title).uppercase(), Modifier.padding(start = if (bare) 6.dp else 16.dp, bottom = if (bare) 2.dp else 6.dp),
-            color = if (bare) InkSoft else InkFaint, style = MaterialTheme.typography.labelMedium.copy(shadow = Halo),
+            // section labels sit on the background, not on the card below them (unless headings are customised)
+            color = (if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else onColor(LocalTheme.current.backgroundColor)).copy(alpha = if (bare) 0.68f else 0.46f), style = MaterialTheme.typography.labelMedium.copy(shadow = Halo),
         )
-        val card = if (bare) Modifier else Modifier.glass(RoundedCornerShape(20.dp), LocalCard.current).padding(vertical = 3.dp)
+        val themeNow = LocalTheme.current
+        val card = if (bare) Modifier else if (themeNow.cardBlur && LocalHazeActive.current) Modifier.blurredGlass(RoundedCornerShape(20.dp), themeNow).padding(vertical = 3.dp)
+        else Modifier.glass(RoundedCornerShape(20.dp), LocalCard.current).padding(vertical = 3.dp)
         Column(Modifier.fillMaxWidth().then(card), content = content)
     }
 }
@@ -634,12 +690,13 @@ fun GlassDialog(title: String, onDismiss: () -> Unit, scrolls: Boolean = true, a
             contentAlignment = Alignment.Center,
         ) {
             Column(
-                Modifier.widthIn(max = 380.dp).fillMaxWidth().clip(shape).background(if (thin) ThinFill else SheetFill).background(GlassFill).border(1.dp, GlassEdge, shape)
+                Modifier.widthIn(max = 380.dp).fillMaxWidth()
+                    .clip(shape).background(if (thin) ThinFill else SheetFill).background(GlassFill).border(1.dp, GlassEdge, shape)
                     // a tap on the dialog itself is not a tap beside it
                     .pointerInput(Unit) { detectTapGestures {} }.padding(if (cramped) 6.dp else 14.dp),
             ) {
                 if (!cramped) {
-                    Text(title, Modifier.padding(horizontal = 8.dp), color = Ink, style = MaterialTheme.typography.titleLarge)
+                    Text(title, Modifier.padding(horizontal = 8.dp), color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else Ink, style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(10.dp))
                 }
                 val pad = remember { PadScope() }
@@ -713,26 +770,42 @@ fun GlassSlider(
     range: ClosedFloatingPointRange<Float> = 0f..1f,
     onDone: (() -> Unit)? = null,
 ) {
-    val part = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    // while a finger (or key) is driving the thumb, the slider shows the local drag value: a controlled
+    // Slider whose parent updates it mid-drag can snap back to the start value when its modifier chain
+    // or parent recomposes (the card-opacity slider visibly reset around the middle of its travel)
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    val shown = dragValue ?: value
+    val part = ((shown - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
     var held by remember { mutableStateOf(false) }
-    val keys = Modifier.onFocusChanged { held = it.hasFocus }.onPreviewKeyEvent {
-        val way = when (it.key) {
-            Key.DirectionLeft -> -1
-            Key.DirectionRight -> 1
-            else -> return@onPreviewKeyEvent false
+    val currentValue by rememberUpdatedState(shown)
+    val currentChange by rememberUpdatedState(onChange)
+    val currentDone by rememberUpdatedState(onDone)
+    val keys = remember {
+        Modifier.onFocusChanged { held = it.hasFocus }.onPreviewKeyEvent {
+            val way = when (it.key) {
+                Key.DirectionLeft -> -1
+                Key.DirectionRight -> 1
+                else -> return@onPreviewKeyEvent false
+            }
+            if (it.type == KeyEventType.KeyDown) {
+                val next = (currentValue + way * (range.endInclusive - range.start) / 20f).coerceIn(range.start, range.endInclusive)
+                dragValue = next
+                currentChange(next)
+            } else {
+                dragValue = null
+                currentDone?.invoke()
+            }
+            true
         }
-        if (it.type == KeyEventType.KeyDown) {
-            onChange((value + way * (range.endInclusive - range.start) / 20f).coerceIn(range.start, range.endInclusive))
-        } else onDone?.invoke()
-        true
     }
     val ring = if (held && Pad.active) Modifier.border(2.dp, Amber, CircleShape) else Modifier
     Slider(
-        value, onChange, modifier.then(keys).then(ring).height(32.dp), valueRange = range, onValueChangeFinished = onDone,
+        shown, { dragValue = it; onChange(it) }, modifier.then(keys).then(ring).height(32.dp), valueRange = range,
+        onValueChangeFinished = { dragValue = null; onDone?.invoke() },
         thumb = { Box(Modifier.size(20.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(Color.White)) },
         track = {
             Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x33FFFFFF))) {
-                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(AmberDeep))
+                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(LocalTheme.current.accentColor.darkened(0.08f)))
             }
         },
     )

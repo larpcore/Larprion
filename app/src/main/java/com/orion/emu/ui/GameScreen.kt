@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -218,7 +219,7 @@ private fun TopButtons(model: LibraryViewModel, game: Game, name: () -> Float, o
         RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
         Text(
             game.name, Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = name() },
-            color = Ink, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (LocalTheme.current.customHeadingColor) Color(LocalTheme.current.headingColor) else Ink, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
         Spacer(Modifier.width(10.dp))
@@ -226,8 +227,9 @@ private fun TopButtons(model: LibraryViewModel, game: Game, name: () -> Float, o
     }
 }
 
-/** How far below the buttons of a scrolled page its black thins out. */
-private val HeaderFade = 22.dp
+/** How far below the buttons of a scrolled page its shade thins out - long and soft, so content
+ * scrolling under the header dissolves instead of being cut by a hard band. */
+private val HeaderFade = 44.dp
 
 @Composable
 private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, trailer: Trailer?, onYouTube: (() -> Unit)?, onSheet: (Sheet) -> Unit) {
@@ -239,13 +241,14 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(screen.stage)) {
-            // the art melts into solid black, so it has no lower edge and the sky's stars never lie on top of it
-            Box(Modifier.fillMaxSize().clipToBounds().background(Night).fadeOutBelow(0.5f)) {
+            // the art melts away over the page's own background (sky or your picture), so the hero has no
+            // hard lower edge cutting across the screen; only a whisper of scrim remains behind the logo row
+            Box(Modifier.fillMaxSize().clipToBounds().fadeOutBelow(0.55f)) {
                 // the picture follows the page more slowly than the text does
                 Stage(game, trailer, Modifier.fillMaxSize().graphicsLayer { translationY = scroll.value * 0.4f })
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x8C000000), 0.28f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color(0xB3000000))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x8C000000), 0.25f to Color.Transparent, 0.62f to Color.Transparent, 1f to Color(0x40000000))))
             }
-            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 14.dp), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 16.dp, bottom = 22.dp), verticalAlignment = Alignment.Bottom) {
                 // without a logo the name stands once, below
                 Box(Modifier.weight(1f).height(84.dp)) { if (game.logo != null) TitleArt(game, Modifier.fillMaxSize()) }
                 Spacer(Modifier.width(12.dp))
@@ -253,7 +256,10 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
             }
         }
         Column(Modifier.widthIn(max = screen.column).fillMaxWidth().padding(horizontal = screen.gutter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 18.dp)) {
-            Identity(game, model.fetching[game.id] == true, cover = !screen.tiny)
+            // the cover and title ride up over the hero's melted edge instead of butting against it
+            Box(Modifier.offset(y = (-20).dp)) {
+                Identity(game, model.fetching[game.id] == true, cover = !screen.tiny)
+            }
             Spacer(Modifier.height(16.dp))
             PlayButton(model, host, game, Modifier.fillMaxWidth())
             Spacer(Modifier.height(22.dp))
@@ -265,7 +271,15 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
     Box(
         Modifier.fillMaxWidth().drawBehind {
             val buttons = 1f - HeaderFade.toPx() / size.height
-            drawRect(Brush.verticalGradient(0f to Night, buttons to Night, 1f to Color.Transparent), alpha = covered())
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Night.copy(alpha = 0.72f),
+                    buttons * 0.55f to Night.copy(alpha = 0.40f),
+                    buttons to Night.copy(alpha = 0.18f),
+                    1f to Color.Transparent,
+                ),
+                alpha = covered(),
+            )
         }.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = HeaderFade),
     ) { TopButtons(model, game, covered, onSheet) }
     }
@@ -274,27 +288,27 @@ private fun Tall(model: LibraryViewModel, host: Host, game: Game, settings: Game
 @Composable
 private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: GameSettings?, trailer: Trailer?, onYouTube: (() -> Unit)?, onSheet: (Sheet) -> Unit) {
     val screen = LocalScreenful.current
-    Box(Modifier.fillMaxSize().background(Night)) {
+    Box(Modifier.fillMaxSize()) {
         Stage(game, trailer, Modifier.fillMaxSize())
         // dark enough behind the settings column that its faint labels read over any picture
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xC7000000), 0.4f to Color(0x24000000), 0.62f to Color(0xC7000000), 1f to Color(0xF0000000))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xE0000000))))
-        Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0x99000000))))
+        Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 8.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 RoundButton(Icons.Back, "Back", onArt = true) { model.back() }
                 Spacer(Modifier.weight(1f))
                 if (game.logo != null) {
-                    TitleArt(game, Modifier.height(if (screen.shallow) 92.dp else if (screen.roomy) 140.dp else 104.dp).fillMaxWidth(0.7f))
-                    Spacer(Modifier.height(12.dp))
+                    TitleArt(game, Modifier.height(if (screen.shallow) 68.dp else if (screen.roomy) 112.dp else 80.dp).fillMaxWidth(0.62f))
+                    Spacer(Modifier.height(8.dp))
                 }
                 Identity(game, model.fetching[game.id] == true, cover = false)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlayButton(model, host, game, Modifier.weight(1f, fill = false).widthIn(max = 240.dp))
+                    PlayButton(model, host, game, Modifier.weight(1f, fill = false).widthIn(max = 208.dp))
                     TrailerButtons(trailer, onYouTube)
                 }
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.width(screen.side).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     RoundButton(if (game.info.favourite) Icons.Star else Icons.StarOutline, "Favourite", Modifier.padDown(), tint = if (game.info.favourite) Amber else Ink, onArt = true) { model.favourite(game) }
@@ -304,7 +318,7 @@ private fun Wide(model: LibraryViewModel, host: Host, game: Game, settings: Game
                 Spacer(Modifier.height(12.dp))
                 val side = rememberScrollState()
                 Column(Modifier.weight(1f).fadingEdges(side).verticalScroll(side)) {
-                    CompositionLocalProvider(LocalCard provides Color(0xA6070708)) {
+                    CompositionLocalProvider(LocalCard provides LocalTheme.current.cardColor.copy(alpha = 0.65f)) {
                         StoreAbout(model, game)
                         Panel(model, host, game, settings, onSheet)
                     }

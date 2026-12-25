@@ -268,9 +268,16 @@ class LibraryActivity : ComponentActivity(), Host {
         whenPicked = null
     }
 
+    // the zip launcher above makes DocumentsUI append .zip to any name not already ending in it,
+    // which turned theme exports into .otheme.zip; a wildcard mime has no known extension to append
+    private val createdAny = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        if (uri != null) whenPicked?.invoke(uri)
+        whenPicked = null
+    }
+
     override fun createFile(name: String, onPicked: (Uri) -> Unit) {
         whenPicked = onPicked
-        created.launch(name)
+        if (name.endsWith(".otheme")) createdAny.launch(name) else created.launch(name)
     }
 
     override fun pickFile(onPicked: (Uri) -> Unit) {

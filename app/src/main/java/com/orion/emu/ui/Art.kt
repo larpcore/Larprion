@@ -63,6 +63,7 @@ fun GameArt(
                     else -> listOf(CutFrame)
                 }
                 ImageRequest.Builder(context).data(picture.file).memoryCacheKey(key).placeholderMemoryCacheKey(shown ?: key)
+                    .size(1200, 1200).scale(coil.size.Scale.FIT).precision(coil.size.Precision.INEXACT)
                     .transformations(cuts).crossfade(320).build()
             }
             // the lettered face stays under a cover until the cover is there, so the tile is never empty in between

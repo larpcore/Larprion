@@ -12,6 +12,9 @@ import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 
 import androidx.core.graphics.ColorUtils;
+import androidx.preference.PreferenceManager;
+
+import org.json.JSONObject;
 
 /**
  * The glass look after Madeira's touch controls (iOS Liquid Glass), shared by the WinMali Default controls and
@@ -21,6 +24,63 @@ import androidx.core.graphics.ColorUtils;
  */
 public final class GlassPainter {
     private static Typeface typeface;
+
+    // The user's theme (Settings > Theme and appearance) stores one JSON blob in the default preferences;
+    // the controls read their accent/card colours from it when it is there, and fall back to stock Orion
+    // colours when it is not (other branches/builds), so the glass always matches the rest of the app.
+    private static String themeRaw;
+    private static int themeAccent = 0xFFFFAD66;
+    private static int themeCard = 0xFF0A0A0C;
+
+    private static android.content.SharedPreferences.OnSharedPreferenceChangeListener themeListener;
+    private static boolean themeListening;
+
+    private static synchronized void readTheme(String raw) {
+        if (raw == null || raw.equals(themeRaw)) return;
+        themeRaw = raw;
+        try {
+            JSONObject o = new JSONObject(raw);
+            themeAccent = (int) o.optLong("accent", themeAccent);
+            themeCard = (int) o.optLong("card", themeCard);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // read once, then follow the preference: draws must never touch SharedPreferences per frame
+    private static synchronized void refreshTheme(android.content.Context context) {
+        if (themeListening) return;
+        themeListening = true;
+        try {
+            android.content.SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
+            readTheme(prefs.getString("theme_config", null));
+            themeListener = (changed, key) -> {
+                if ("theme_config".equals(key)) readTheme(changed.getString("theme_config", null));
+            };
+            prefs.registerOnSharedPreferenceChangeListener(themeListener);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** The theme accent colour, or stock amber when no theme has been saved. */
+    public static int accentColor(android.content.Context context) {
+        refreshTheme(context);
+        return themeAccent;
+    }
+
+    /** The theme card colour, or the stock near-black card when no theme has been saved. */
+    public static int cardColor(android.content.Context context) {
+        refreshTheme(context);
+        return themeCard;
+    }
+
+    /** A colour with its saturation/value scaled - the shades of the accent the face buttons are tinted with. */
+    public static int shade(int color, float satScale, float valScale) {
+        float[] hsv = new float[3];
+        Color.RGBToHSV(Color.red(color), Color.green(color), Color.blue(color), hsv);
+        hsv[1] = Math.max(0f, Math.min(1f, hsv[1] * satScale));
+        hsv[2] = Math.max(0f, Math.min(1f, hsv[2] * valScale));
+        return Color.HSVToColor(hsv);
+    }
 
     private GlassPainter() {}
 
@@ -41,6 +101,10 @@ public final class GlassPainter {
      * light is fainter than on a button, so that text over it stays readable, and the rim stays thin however large.
      */
     public static void panel(Canvas c, RectF rect, float radius, float backing, float density) {
+        panel(c, rect, radius, backing, density, 0xFF101218);
+    }
+
+    public static void panel(Canvas c, RectF rect, float radius, float backing, float density, int baseColor) {
         float b = Math.max(0f, Math.min(1f, backing));
         if (b <= 0f) return;
         float k = Math.min(1f, 0.25f + b);
@@ -50,7 +114,7 @@ public final class GlassPainter {
         shape.addRoundRect(rect, radius, radius, Path.Direction.CW);
         c.save();
         c.clipPath(shape);
-        p.setColor(Color.argb((int) (255 * b), 16, 18, 24));
+        p.setColor(Color.argb((int) (255 * b), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor)));
         c.drawRect(rect, p);
         p.setShader(new RadialGradient(rect.centerX(), rect.centerY(), Math.max(w, h) * 0.62f,
             new int[]{Color.argb((int) (255 * k * 0.015f), 255, 255, 255), Color.argb((int) (255 * k * 0.04f), 255, 255, 255),
@@ -77,6 +141,10 @@ public final class GlassPainter {
 
     /** Paints the glass shape into rect. alpha is 0..255; tint 0 means the neutral dark glass. */
     public static void paint(Canvas c, RectF rect, float radius, int tint, float alpha, boolean pressed, boolean selected) {
+        paint(c, rect, radius, tint, alpha, pressed, selected, 0xFF14161C);
+    }
+
+    public static void paint(Canvas c, RectF rect, float radius, int tint, float alpha, boolean pressed, boolean selected, int baseColor) {
         float w = rect.width(), h = rect.height();
         // a button that is drawn before it has a size has nothing to paint (a gradient with no radius throws)
         if (!(w > 0f) || !(h > 0f)) return;
@@ -105,7 +173,7 @@ public final class GlassPainter {
             p.setColor(ColorUtils.setAlphaComponent(tint, (int) (255 * a * (pressed ? 0.75f : 0.60f))));
             c.drawRect(rect, p);
         } else {
-            p.setColor(Color.argb((int) (255 * a * 0.36f), 20, 22, 28));
+            p.setColor(Color.argb((int) (255 * a * 0.36f), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor)));
             c.drawRect(rect, p);
         }
         float lens = pressed ? 1.45f : 1.0f;

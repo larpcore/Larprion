@@ -102,6 +102,9 @@ import com.orion.emu.core.StringUtils
 import com.orion.emu.hud.HudSettings
 import com.orion.emu.hud.PerformanceHud
 import com.orion.emu.ui.Amber
+import com.orion.emu.ui.AmberDeep
+import com.orion.emu.ui.SheetFill
+import androidx.compose.ui.graphics.toArgb
 import com.orion.emu.ui.Danger
 import com.orion.emu.ui.GlassButton
 import com.orion.emu.ui.GlassField
@@ -250,7 +253,8 @@ private fun Modifier.fadingEnds(scroll: ScrollState): Modifier = graphicsLayer(c
 /** The glass of the touch controls (GlassPainter) as a pane, drawn once for each size. */
 internal fun Modifier.madeira(radius: Dp, backing: Float): Modifier = drawWithCache {
     val bitmap = Bitmap.createBitmap(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-    GlassPainter.panel(android.graphics.Canvas(bitmap), RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), radius.toPx(), backing, density)
+    // SheetFill read inside the cache block: the snapshot read invalidates this cache when the theme changes
+    GlassPainter.panel(android.graphics.Canvas(bitmap), RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), radius.toPx(), backing, density, SheetFill.toArgb())
     val image = bitmap.asImageBitmap()
     onDrawBehind { drawImage(image) }
 }
@@ -260,7 +264,7 @@ private fun Modifier.touchButton(tint: Int): Modifier = drawWithCache {
     val margin = (size.minDimension * 0.12f).toInt()
     val bitmap = Bitmap.createBitmap((size.width.toInt() + margin * 2).coerceAtLeast(1), (size.height.toInt() + margin * 2).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     val face = RectF(margin.toFloat(), margin.toFloat(), margin + size.width, margin + size.height)
-    GlassPainter.paint(android.graphics.Canvas(bitmap), face, face.height() / 2, tint, 235f, false, false)
+    GlassPainter.paint(android.graphics.Canvas(bitmap), face, face.height() / 2, tint, 235f, false, false, SheetFill.toArgb())
     val image = bitmap.asImageBitmap()
     onDrawBehind { drawImage(image, Offset(-margin.toFloat(), -margin.toFloat())) }
 }
@@ -347,7 +351,7 @@ private fun Tile(
     Column(modifier.pressable(scale = 0.94f, source = source, onClick = onClick).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val tint = when {
             danger && on -> 0xFFE0473D.toInt()
-            on -> 0xFFFF9747.toInt()
+            on -> AmberDeep.toArgb()
             else -> 0
         }
         val face = Modifier.size(46.dp).touchButton(tint).drawWithContent {
@@ -398,6 +402,10 @@ private fun ControlsPage(session: GameSession, actions: MenuActions) {
     SettingsGroup("Touch") {
         if (controls.profile != null) {
             SwitchRow("Show buttons", Icons.Eye, controls.buttonsShown) { then { session.setButtonsShown(it) } }
+            SwitchRow(
+                "Performance mode", Icons.Gauge, controls.performanceMode,
+                detail = "Keeps controls visible without updating their visuals while pressed or moving. Touch input still works.",
+            ) { then { session.setPerformanceMode(it) } }
             SwitchRow("Hide when not touched", Icons.EyeOff, controls.autoHide) { then { session.setAutoHide(it) } }
             SwitchRow("Vibrate on press", Icons.Vibrate, controls.haptics) { then { session.setHaptics(it) } }
             SwitchRow("Floating sticks", Icons.Stick, controls.floatingSticks) { then { session.setFloatingSticks(it) } }
@@ -468,7 +476,7 @@ private fun Pick(label: String, on: Boolean, modifier: Modifier, toggle: () -> U
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier.pressable(scale = 0.96f, role = Role.Checkbox, onClick = toggle).clip(shape)
-            .background(if (on) Color(0x40FFAD66) else Color(0x40000000)).border(1.dp, if (on) Color(0x73FFAD66) else Color(0x26FFFFFF), shape)
+            .background(if (on) Amber.copy(alpha = 0.25f) else Color(0x40000000)).border(1.dp, if (on) Amber.copy(alpha = 0.45f) else Color(0x26FFFFFF), shape)
             .height(34.dp).padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -839,7 +847,7 @@ private fun Core(number: Int, megahertz: Int?, used: Boolean, modifier: Modifier
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier.pressable(scale = 0.94f, role = Role.Checkbox, onClick = toggle).clip(shape)
-            .background(if (used) Color(0x33FFAD66) else Color(0x40000000)).border(1.dp, if (used) Color(0x80FFAD66) else Color(0x1FFFFFFF), shape)
+            .background(if (used) Amber.copy(alpha = 0.20f) else Color(0x40000000)).border(1.dp, if (used) Amber.copy(alpha = 0.50f) else Color(0x1FFFFFFF), shape)
             .padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -857,7 +865,7 @@ private fun CoreSet(label: String, chosen: Boolean, pick: () -> Unit) {
     Text(
         label,
         Modifier.pressable(scale = 0.94f, onClick = pick).clip(shape)
-            .background(if (chosen) Color(0x33FFAD66) else Color(0x40000000)).border(1.dp, if (chosen) Color(0x80FFAD66) else Color(0x1FFFFFFF), shape)
+            .background(if (chosen) Amber.copy(alpha = 0.20f) else Color(0x40000000)).border(1.dp, if (chosen) Amber.copy(alpha = 0.50f) else Color(0x1FFFFFFF), shape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         color = if (chosen) Ink else InkSoft, style = MaterialTheme.typography.labelMedium, maxLines = 1,
     )

@@ -318,7 +318,7 @@ private fun SteamTile(game: SteamApp, download: Download?, record: SteamData.Rec
 private val SHELVES = listOf("All", "Installed", "Demos")
 
 /** Pictures already read, so that a tile scrolled back into view has its picture at once. */
-internal val headers = object : LruCache<Int, Bitmap>(12 * 1024 * 1024) {
+internal val headers = object : LruCache<Int, Bitmap>(6 * 1024 * 1024) {
     override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
 }
 
@@ -334,7 +334,7 @@ private fun Header(appId: Int, modifier: Modifier) {
             if (file.isFile) decode(file, 600)?.also { headers.put(appId, it) } else null
         }
     }
-    Box(modifier.background(Color(0x14FFFFFF)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         if (picture == null) Icon(Icons.Steam, null, Modifier.size(22.dp), tint = InkFaint)
         picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }

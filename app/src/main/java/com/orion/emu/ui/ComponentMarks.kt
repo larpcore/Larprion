@@ -52,7 +52,7 @@ fun markOf(type: ContentType): Mark? = when (type) {
 /** The mark in the small square an icon sits in. */
 @Composable
 fun MarkTile(mark: Mark, modifier: Modifier = Modifier, size: Dp = 32.dp, lit: Boolean = false) {
-    Box(modifier.size(size).clip(RoundedCornerShape(size * 0.31f)).background(if (lit) Color(0x38FFAD66) else Color(0x14FFFFFF)), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(RoundedCornerShape(size * 0.31f)).background(if (lit) Amber.copy(alpha = 0.22f) else SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         val picture = painterResource(mark.picture)
         if (mark.logo) Image(picture, null, Modifier.fillMaxSize().padding(size * 0.07f))
         else Icon(picture, null, Modifier.size(size * 0.62f), tint = if (lit) Amber else InkSoft)

@@ -42,11 +42,11 @@ data class Screenful(val width: Dp, val height: Dp) {
     val gutter: Dp = if (tiny) 12.dp else if (roomy) 28.dp else 18.dp
 
     /** The narrowest a tall cover and a wide one may be. */
-    val poster: Dp = if (tiny) 104.dp else if (roomy) 168.dp else if (shallow) 128.dp else 142.dp
+    val poster: Dp = if (tiny) 104.dp else if (roomy) 168.dp else if (shallow) 112.dp else 142.dp
     val banner: Dp = if (tiny) 200.dp else if (roomy) 320.dp else 260.dp
 
     /** The column beside a page's picture. */
-    val side: Dp = (width * 0.4f).coerceIn(290.dp, 440.dp)
+    val side: Dp = (width * 0.42f).coerceIn(300.dp, 440.dp)
 
     /** Text and settings do not stretch wider than this. */
     val column: Dp = 640.dp

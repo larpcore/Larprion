@@ -192,7 +192,7 @@ internal fun StorePanel(model: LibraryViewModel, game: Game) {
 internal fun StoreBanner(art: Game?, urls: List<String>, title: String) {
     if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480) return
     val shape = RoundedCornerShape(14.dp)
-    val modifier = Modifier.fillMaxWidth().height(110.dp).clip(shape).background(Color(0x14FFFFFF))
+    val modifier = Modifier.fillMaxWidth().height(110.dp).clip(shape).background(SurfaceInk.copy(alpha = 0.08f))
     val picture = art?.hero ?: art?.wide
     if (picture != null) GameArt(picture, title, modifier, showTitle = false)
     else if (urls.isNotEmpty()) WebArt(urls, title, modifier)

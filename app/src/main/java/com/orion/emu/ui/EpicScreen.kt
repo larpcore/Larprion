@@ -605,7 +605,7 @@ private fun Cover(game: EpicItem, modifier: Modifier) {
             if (file.isFile) decode(file, 600)?.also { covers.put(key, it) } else null
         }
     }
-    Box(modifier.background(Color(0x14FFFFFF)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         if (picture == null) Icon(Icons.Epic, null, Modifier.size(28.dp), tint = InkFaint)
         picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }

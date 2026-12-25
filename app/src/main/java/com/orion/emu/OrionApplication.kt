@@ -26,7 +26,8 @@ class OrionApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(0.15)
+                // a flat cap, not a percent of the heap: with largeHeap on, 15% can be 75-150 MB of bitmaps
+                .maxSizeBytes(64 * 1024 * 1024)
                 .build()
         }
         .diskCache {

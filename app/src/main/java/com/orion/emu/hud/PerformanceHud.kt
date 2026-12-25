@@ -334,10 +334,10 @@ class PerformanceHud(context: Context) : View(context) {
         if (backing <= 0f) return
         val width = ceil(box.width()).toInt().coerceAtLeast(1)
         val height = ceil(box.height()).toInt().coerceAtLeast(1)
-        val key = "$width $height $backing ${radius.toInt()}"
+        val key = "$width $height $backing ${radius.toInt()} ${GlassPainter.cardColor(context)}"
         if (key != glassKey || glass == null) {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            GlassPainter.panel(Canvas(bitmap), RectF(0f, 0f, width.toFloat(), height.toFloat()), radius, backing, density)
+            GlassPainter.panel(Canvas(bitmap), RectF(0f, 0f, width.toFloat(), height.toFloat()), radius, backing, density, GlassPainter.cardColor(context))
             glass = bitmap
             glassKey = key
         }

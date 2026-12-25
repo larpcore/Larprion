@@ -497,7 +497,7 @@ internal fun GogGameDialog(
 }
 
 /** Pictures already read, so that a tile scrolled back into view has its picture at once. */
-internal val covers = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+internal val covers = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
@@ -515,7 +515,7 @@ private fun Cover(game: GogProduct, modifier: Modifier) {
             if (file.isFile) decode(file, 600)?.also { covers.put(key, it) } else null
         }
     }
-    Box(modifier.background(Color(0x14FFFFFF)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(SurfaceInk.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
         if (picture == null) Icon(Icons.Gog, null, Modifier.size(28.dp), tint = InkFaint)
         picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }

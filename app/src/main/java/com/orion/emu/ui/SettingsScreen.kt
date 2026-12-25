@@ -121,6 +121,19 @@ fun SettingsScreen(model: LibraryViewModel, host: Host, landscape: Boolean, padd
             }
         }
         item {
+            SettingsGroup("Appearance", Modifier.widthIn(max = 620.dp)) {
+                val theme = ThemeStore.config
+                SettingRow(
+                    "Theme and appearance", icon = Icons.Palette,
+                    detail = "${theme.preset} theme${if (theme.liquidGlass) " with liquid-glass bar" else ""}${if (theme.motionBlur) ", motion blur on" else ""}",
+                    onClick = { model.open(Screen.ThemeSettings) },
+                )
+                SettingRow("Motion blur", detail = "The whole UI smears briefly while screens and tabs change", icon = Icons.Bolt, trailing = {
+                    Toggle(theme.motionBlur) { on -> ThemeStore.modify(context) { it.copy(motionBlur = on).asCustom() } }
+                })
+            }
+        }
+        item {
             SettingsGroup("Downloads", Modifier.widthIn(max = 620.dp)) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 var faster by remember { mutableStateOf(com.orion.emu.library.Downloader.parallel) }

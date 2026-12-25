@@ -93,6 +93,8 @@ sealed interface Screen {
     data object Updates : Screen
     /** What holds for Orion as a whole. */
     data object Preferences : Screen
+    /** Theme presets, custom colours, the floating bar, the background and motion blur. */
+    data object ThemeSettings : Screen
     /** One touch layout. */
     data class Layout(val id: Int) : Screen
     /** What one controller does under a layout. */
@@ -1598,6 +1600,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         task(if (game.steamApp != null) "Getting Steam ready…" else null) {
+            // hand the UI's picture memory to the game: bitmaps re-decode from the disk cache when the
+            // player comes back, so nothing is lost - Wine/Box64 just get the headroom while it runs
+            runCatching { coil.Coil.imageLoader(getApplication()).memoryCache?.clear() }
+            headers.evictAll()
+            covers.evictAll()
             // a version of DXVK, VKD3D or Box64 that was chosen but never downloaded is fetched first, with what it is said
             try { library.launch(activity, game) { working = it } } finally { working = null }
         }
