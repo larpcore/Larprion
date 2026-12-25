@@ -114,7 +114,7 @@ fun SetupEditor.Pick(
             }
         }
         })
-    })
+    )
     }
 }
 
