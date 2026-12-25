@@ -253,8 +253,6 @@ class EGLRenderer {
         void setTextureFilter(int textureFilter);
         /** A colour preset as its nine numbers (see GRADE_GLSL), or none to show the picture as it is. Safe to call from any thread. */
         void setColorGrade(const float *values);
-        void setDisplayFilter(int mode, float sharpness);
-        void setScreenAlignment(int alignment);
         // what drew the last frame's windows: the filter's AutoFilter::Kind in the low byte, the scale in hundredths above it
         std::atomic<int> drawnFilter { 0 };
 
