@@ -1780,10 +1780,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             synchronized (collected) {
                 synchronized (processesLock) {
                     if (index == 0) {
-                        // a second listing starting mid-flight would interleave answers and corrupt both:
-                        // the first index packet of a listing we are already awaiting is a duplicate ask
-                        // (the Task Manager refreshes every 1.5s and affinity re-asks during launch)
-                        if (processesListing && collected.isEmpty()) return;
+                        // a new listing always starts collected from empty: without the clear, listings
+                        // appended to each other and the Task Manager filled with duplicates of every process
+                        collected.clear();
                         processesListing = true;
                         handler.removeCallbacks(processesWatchdog);
                         handler.postDelayed(processesWatchdog, 3000);
@@ -1792,7 +1791,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                     if (count == 0 || index == count - 1) {
                         processesListing = false;
                         handler.removeCallbacks(processesWatchdog);
-                        ArrayList<ProcessInfo> whole = new ArrayList<>(collected);
+                        // one entry per pid, however the packets interleaved
+                        java.util.LinkedHashMap<Integer, ProcessInfo> byPid = new java.util.LinkedHashMap<>();
+                        for (ProcessInfo info : collected) byPid.putIfAbsent(info.pid, info);
+                        ArrayList<ProcessInfo> whole = new ArrayList<>(byPid.values());
                         // an empty answer before Wine has ever replied means the query failed, not "no processes":
                         // keep the page in its asking state instead of flashing an empty list
                         if (whole.isEmpty() && !processesDelivered) return;
@@ -1820,13 +1822,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public void stopProcess(ProcessInfo process) {
         winHandler.killProcess(process.name);
-        // a guest that ignores the polite kill (hung game, wrong name match) still dies: 1.5s later, if the
-        // same pid is still running on the host, SIGKILL it directly - Wine processes are host processes
-        int pid = process.pid;
-        handler.postDelayed(() -> {
-            if (ProcessHelper.listRunningWineProcesses().contains(String.valueOf(pid)))
-                ProcessHelper.killProcess(pid);
-        }, 1500);
+        // a guest that ignores the polite kill (hung game, or its name truncated to 32 bytes in the list so
+        // the guest-side match missed) still dies: 1.5s later its host processes, found by exe name in
+        // /proc, are SIGKILLed - guest pids from the list are not host pids and cannot be killed directly
+        String name = process.name;
+        handler.postDelayed(() -> ProcessHelper.killWineProcessByName(name), 1500);
     }
 
     @Override
