@@ -1793,7 +1793,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                         handler.removeCallbacks(processesWatchdog);
                         // one entry per pid, however the packets interleaved
                         java.util.LinkedHashMap<Integer, ProcessInfo> byPid = new java.util.LinkedHashMap<>();
-                        for (ProcessInfo info : collected) byPid.putIfAbsent(info.pid, info);
+                        for (ProcessInfo entry : collected) byPid.putIfAbsent(entry.pid, entry);
                         ArrayList<ProcessInfo> whole = new ArrayList<>(byPid.values());
                         // an empty answer before Wine has ever replied means the query failed, not "no processes":
                         // keep the page in its asking state instead of flashing an empty list
