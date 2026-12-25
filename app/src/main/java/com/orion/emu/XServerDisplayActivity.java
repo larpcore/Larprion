@@ -1210,15 +1210,35 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
                 if (winHandler != null) winHandler.stop();
                 if (wineRequestHandler != null) wineRequestHandler.stop();
                 xServerView.onDestroy();
-                /* Gracefully terminate all running wine processes */
+                /* Gracefully terminate all running wine processes, giving them a short while to close */
                 ProcessHelper.terminateAllWineProcesses();
-                /* Wait until all processes have gracefully terminated, forcefully killing them only after a certain amount of time */
                 long start = System.currentTimeMillis();
                 while (!ProcessHelper.listRunningWineProcesses().isEmpty()) {
-                    long elapsed = System.currentTimeMillis() - start;
-                    if (elapsed >= 1500) {
+                    if (System.currentTimeMillis() - start >= 2000) break;
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
                         break;
                     }
+                }
+                /* Whatever ignored the polite termination (hung games, stubborn helpers) is force-killed now:
+                   leaving it behind kept its RAM "clogged" across restarts until the phone rebooted. Wineserver
+                   goes last in the list sweep too, since killing it first can orphan the rest under a new server. */
+                if (!ProcessHelper.listRunningWineProcesses().isEmpty()) {
+                    ProcessHelper.killAllWineProcesses();
+                    long forceStart = System.currentTimeMillis();
+                    while (!ProcessHelper.listRunningWineProcesses().isEmpty()) {
+                        if (System.currentTimeMillis() - forceStart >= 1000) break;
+                        try {
+                            Thread.sleep(100);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    if (!ProcessHelper.listRunningWineProcesses().isEmpty())
+                        ProcessHelper.killAllWineProcesses();
                 }
                 if (NotificationService.isRunning()) {
                     NotificationService.releaseLock();
@@ -1737,19 +1757,48 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     }
 
     @Override
+    private boolean processesListing = false;
+    private boolean processesDelivered = false;
+    private final Runnable processesWatchdog = () -> {
+        synchronized (processesLock) {
+            processesListing = false;
+        }
+    };
+    private final Object processesLock = new Object();
+
     public void watchProcesses(ProcessListener listener) {
         if (listener == null) {
             winHandler.setOnGetProcessInfoListener(null);
+            synchronized (processesLock) {
+                processesListing = false;
+            }
+            handler.removeCallbacks(processesWatchdog);
             return;
         }
         ArrayList<ProcessInfo> collected = new ArrayList<>();
         winHandler.setOnGetProcessInfoListener((index, count, info) -> {
             synchronized (collected) {
-                if (index == 0) collected.clear();
-                if (count > 0) collected.add(info);
-                if (count == 0 || index == count - 1) {
-                    ArrayList<ProcessInfo> whole = new ArrayList<>(collected);
-                    runOnUiThread(() -> listener.found(whole));
+                synchronized (processesLock) {
+                    if (index == 0) {
+                        // a second listing starting mid-flight would interleave answers and corrupt both:
+                        // the first index packet of a listing we are already awaiting is a duplicate ask
+                        // (the Task Manager refreshes every 1.5s and affinity re-asks during launch)
+                        if (processesListing && collected.isEmpty()) return;
+                        processesListing = true;
+                        handler.removeCallbacks(processesWatchdog);
+                        handler.postDelayed(processesWatchdog, 3000);
+                    }
+                    if (count > 0) collected.add(info);
+                    if (count == 0 || index == count - 1) {
+                        processesListing = false;
+                        handler.removeCallbacks(processesWatchdog);
+                        ArrayList<ProcessInfo> whole = new ArrayList<>(collected);
+                        // an empty answer before Wine has ever replied means the query failed, not "no processes":
+                        // keep the page in its asking state instead of flashing an empty list
+                        if (whole.isEmpty() && !processesDelivered) return;
+                        processesDelivered = true;
+                        runOnUiThread(() -> listener.found(whole));
+                    }
                 }
             }
         });
@@ -1757,6 +1806,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
 
     @Override
     public void refreshProcesses() {
+        synchronized (processesLock) {
+            if (processesListing) return;
+        }
         winHandler.listProcesses();
     }
 
@@ -1768,6 +1820,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     @Override
     public void stopProcess(ProcessInfo process) {
         winHandler.killProcess(process.name);
+        // a guest that ignores the polite kill (hung game, wrong name match) still dies: 1.5s later, if the
+        // same pid is still running on the host, SIGKILL it directly - Wine processes are host processes
+        int pid = process.pid;
+        handler.postDelayed(() -> {
+            if (ProcessHelper.listRunningWineProcesses().contains(String.valueOf(pid)))
+                ProcessHelper.killProcess(pid);
+        }, 1500);
     }
 
     @Override
