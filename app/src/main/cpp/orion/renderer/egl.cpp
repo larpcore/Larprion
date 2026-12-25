@@ -1075,7 +1075,7 @@ void EGLRenderer::renderDrawable(Drawable *drawable, int x, int y, bool isWindow
         drawable->glTexture->sizeChanged = false;
     }
         
-    if (drawable->glTexture->isDirty) {
+    if (drawable->glTexture && drawable->glTexture->isDirty) {
         updateTextureDrawable(drawable->glTexture.get(), drawable->width, drawable->height, drawable->data);
         drawable->glTexture->isDirty = false;
     }    
