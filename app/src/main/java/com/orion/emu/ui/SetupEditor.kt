@@ -89,7 +89,7 @@ fun SetupEditor.Pick(
     val value = this[option]
     // SettingRow is drawn dimmed as a whole when disabled, and gets no click (or container-reset) at all
     androidx.compose.foundation.layout.Box(Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }) {
-    SettingRow(title, detail = detail, value = label(value), own = if (enabled) own(option) else null, icon = icon, mark = mark, variable = variable, onClick = if (!enabled) null else {
+    SettingRow(title, detail = detail, value = label(value), own = if (enabled) own(option) else null, icon = icon, mark = mark, variable = variable, onClick = if (!enabled) null else ({
         dialog = {
             var typing by remember { mutableStateOf(false) }
             if (typing && custom != null) TextDialog(custom.title, value.takeIf { v -> from.none { it.value == v } }.orEmpty(), custom.hint, "Use it", ::close) { text ->
@@ -112,7 +112,7 @@ fun SetupEditor.Pick(
                 }
                 if (custom != null) SettingRow(custom.line, onClick = { typing = true })
             }
-        }
+        })
     })
     }
 }
