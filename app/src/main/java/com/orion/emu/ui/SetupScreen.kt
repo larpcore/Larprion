@@ -859,8 +859,9 @@ private fun SetupEditor.ProcessorSection() {
                 "Version", O.fexVersion, choices.fexcore,
                 detail = if (box64ecActive) "Replaced by Box64EC while selected below" else null,
                 mark = Mark.FEX,
+                enabled = !box64ecActive,
             )
-            Pick("Preset", O.fexPreset, choices.fexcorePresets, notes = PRESET_NOTES, icon = Icons.Sliders)
+            Pick("Preset", O.fexPreset, choices.fexcorePresets, notes = PRESET_NOTES, icon = Icons.Sliders, enabled = !box64ecActive)
         }
         SettingsGroup("Box64EC, for 64-bit games") {
             Pick(

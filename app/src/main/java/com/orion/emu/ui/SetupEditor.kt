@@ -82,9 +82,13 @@ fun SetupEditor.Pick(
     variable: String? = EnvNames.line(EnvNames.of(option)),
     onPick: ((String) -> Unit)? = null,
     onCustom: (() -> Unit)? = null,
+    /** Greyed out and unclickable, for options another selection has replaced (e.g. FEXCore while Box64EC is chosen). */
+    enabled: Boolean = true,
 ) {
     val value = this[option]
-    SettingRow(title, detail = detail, value = label(value), own = own(option), icon = icon, mark = mark, variable = variable, onClick = {
+    // SettingRow is drawn dimmed as a whole when disabled, and gets no click (or container-reset) at all
+    androidx.compose.foundation.layout.Box(Modifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }) {
+    SettingRow(title, detail = detail, value = label(value), own = if (enabled) own(option) else null, icon = icon, mark = mark, variable = variable, onClick = if (!enabled) null else {
         dialog = {
             var typing by remember { mutableStateOf(false) }
             if (typing && custom != null) TextDialog(custom.title, value.takeIf { v -> from.none { it.value == v } }.orEmpty(), custom.hint, "Use it", ::close) { text ->
@@ -109,6 +113,7 @@ fun SetupEditor.Pick(
             }
         }
     })
+    }
 }
 
 @Composable
