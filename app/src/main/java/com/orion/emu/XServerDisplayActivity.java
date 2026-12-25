@@ -1756,7 +1756,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (inputControlsView != null) inputControlsView.setAlpha(inPictureInPicture ? 0f : 1f);
     }
 
-    @Override
+    private final Object processesLock = new Object();
     private boolean processesListing = false;
     private boolean processesDelivered = false;
     private final Runnable processesWatchdog = () -> {
@@ -1764,8 +1764,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
             processesListing = false;
         }
     };
-    private final Object processesLock = new Object();
 
+    @Override
     public void watchProcesses(ProcessListener listener) {
         if (listener == null) {
             winHandler.setOnGetProcessInfoListener(null);
