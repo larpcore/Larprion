@@ -50,6 +50,37 @@ public abstract class ProcessHelper {
         }
     }
     
+    /** SIGKILLs every running Wine process whose command line contains [name] (case-insensitive).
+     * The task manager lists guest pids and truncated 32-byte exe names, neither of which can be killed
+     * directly: guest pids are not host pids, and a truncated name may not match in the guest either -
+     * but as a substring of the host command line it always matches the real exe. Returns the count killed. */
+    public static int killWineProcessByName(String name) {
+        int killed = 0;
+        String needle = name.toLowerCase(java.util.Locale.ROOT);
+        File proc = new File("/proc");
+        for (String pid : listRunningWineProcesses()) {
+            String haystack = (readCmdline(proc, pid) + " " + readStat(proc, pid)).toLowerCase(java.util.Locale.ROOT);
+            if (haystack.contains(needle)) {
+                try {
+                    killProcess(Integer.parseInt(pid));
+                    killed++;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return killed;
+    }
+
+    private static String readStat(File proc, String pid) {
+        try (FileInputStream fr = new FileInputStream(proc + "/" + pid + "/stat");
+             BufferedReader br = new BufferedReader(new InputStreamReader(fr))) {
+            String data = br.readLine();
+            return data != null ? data : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     public static void killAllWineProcesses() {
         for (String process : listRunningWineProcesses()) {
             killProcess(Integer.parseInt(process));
