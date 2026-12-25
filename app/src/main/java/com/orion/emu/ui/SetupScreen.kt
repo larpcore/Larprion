@@ -165,6 +165,7 @@ private object O {
     val forceSsbs = Option("forceSsbs", fallback = "1")
     val cores = Option("cpuList")
     val cores32 = Option("cpuListWoW64")
+    val syncCpuTopology = Option("syncCpuTopology", fallback = "0")
 
     fun component(id: String) = Option("wincomponents", id, "0")
     val decoder = component("builtinDecoder").copy(fallback = "gstreamer")
@@ -903,6 +904,7 @@ private fun SetupEditor.ProcessorSection() {
             Cores("Cores for 64-bit programs", O.cores, detail = "Unless a game sets its own", icon = Icons.Cpu)
             Cores("Cores for 32-bit programs", O.cores32, detail = "Unless a game sets its own", icon = Icons.Cpu)
         }
+        Switch("Sync CPU topology", O.syncCpuTopology, "Windows sees only the picked cores (WINE_CPU_TOPOLOGY), so games size their thread pools to them. Needs a core pick above", icon = Icons.Cpu)
     }
     SettingsGroup("RAM Booster") {
         Switch("Enable RAM Booster", O.ramBoosterEnabled, "Frees background RAM when memory gets tight", icon = Icons.Memory)

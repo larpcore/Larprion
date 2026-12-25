@@ -209,6 +209,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
     private boolean audioRouteCallbackPrimed = false;
     private final Runnable audioRouteResetRunnable = this::resetGuestAudioForRouteChange;
     private static final int RECORD_AUDIO_REQUEST_CODE = 1002;
+    /** "<count>:<core>,<core>,..." for WINE_CPU_TOPOLOGY from an affinity mask (bit n = core n); empty for no cores. */
+    private static String cpuTopologyValue(int mask) {
+        StringBuilder cores = new StringBuilder();
+        int count = 0;
+        for (int i = 0; i < 16; i++) {
+            if ((mask & (1 << i)) == 0) continue;
+            if (count++ > 0) cores.append(',');
+            cores.append(i);
+        }
+        return count == 0 ? "" : count + ":" + cores;
+    }
+
     private short taskAffinityMask = 0;
     private short taskAffinityMaskWoW64 = 0;
     private boolean cursorLock; // Flag to track if pointer capture was requested
@@ -2001,6 +2013,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements GameSes
         if (overrideEnvVars != null) {
             envVars.putAll(overrideEnvVars);
             overrideEnvVars.clear(); // Clear overrideEnvVars as per smali logic
+        }
+
+        // Sync CPU topology (Bannerlator): after every env source is merged, a WINE_CPU_TOPOLOGY in the
+        // user's own env vars wins; otherwise Windows is told only the picked cores exist.
+        {
+            String sync = shortcut != null ? shortcut.getExtra("syncCpuTopology") : null;
+            if (sync == null || sync.isEmpty()) sync = container.getExtra("syncCpuTopology");
+            String topology = "1".equals(sync) ? cpuTopologyValue(taskAffinityMask & 0xFFFF) : "";
+            if (!topology.isEmpty() && !envVars.has("WINE_CPU_TOPOLOGY")) envVars.put("WINE_CPU_TOPOLOGY", topology);
         }
 
         // Create our overall XEnvironment with various components
