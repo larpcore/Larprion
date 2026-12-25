@@ -1191,9 +1191,18 @@ private fun SetupEditor.DesktopGroup(model: LibraryViewModel, host: Host) {
     SettingsGroup("Desktop") {
         SettingRow("Wine colours", value = if (theme == "DARK") "Dark" else "Light", onClick = { store(newTheme = if (theme == "DARK") "LIGHT" else "DARK") }, icon = Icons.Palette)
         SettingRow("Background", value = if (background == "IMAGE") "Picture" else "One colour", onClick = { store(newBackground = if (background == "IMAGE") "COLOR" else "IMAGE") }, icon = Icons.Picture)
-        if (background == "IMAGE") SettingRow("Choose a picture", onClick = {
-            host.pickPicture { uri -> model.useWallpaper(uri) { stamp -> store(stamp = stamp) } }
-        }, icon = Icons.Open)
+        if (background == "IMAGE") {
+            val stamp = parts.getOrNull(3).orEmpty()
+            SettingRow(
+                "Wallpaper image", value = if (stamp.isNotBlank()) "Custom image" else "Default wallpaper", icon = Icons.Picture,
+                trailing = {
+                    GlassButton(if (stamp.isNotBlank()) "Change" else "Choose") {
+                        host.pickPicture { uri -> model.useWallpaper(uri) { newStamp -> store(stamp = newStamp) } }
+                    }
+                },
+            )
+            if (stamp.isNotBlank()) SettingRow("Use default wallpaper", detail = "Back to Wine's own desktop picture", icon = Icons.Undo, onClick = { store(stamp = null) })
+        }
         else SettingRow("Colour", value = COLOURS.firstOrNull { it.value.equals(colour, true) }?.label ?: colour, onClick = {
             dialog = {
                 GlassDialog("Colour", ::close) {
