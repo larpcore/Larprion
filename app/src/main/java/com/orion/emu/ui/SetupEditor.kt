@@ -112,6 +112,7 @@ fun SetupEditor.Pick(
                 }
                 if (custom != null) SettingRow(custom.line, onClick = { typing = true })
             }
+        }
         })
     })
     }
