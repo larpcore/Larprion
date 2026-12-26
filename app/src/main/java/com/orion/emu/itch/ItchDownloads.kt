@@ -213,7 +213,7 @@ object ItchDownloads {
         return if (clean.isNotBlank()) "$clean ($key)" else "itch-$key"
     }
 
-    private fun attempt(
+    private suspend fun attempt(
         app: Context,
         game: ItchGame,
         requestedUploadId: String?,

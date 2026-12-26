@@ -99,7 +99,7 @@ object ItchCatalog {
         require(channels.length > 0) { "itch.io did not return a game feed" }
         val items = doc.getElementsByTagName("item")
         val out = linkedMapOf<String, ItchGame>()
-        for (i in 0 until items.length()) {
+        for (i in 0 until items.length) {
             val item = items.item(i) as? Element ?: continue
             val link = item.textOf("link")
             val id = runCatching { ItchApi.gameUrl(link) }.getOrNull() ?: continue
