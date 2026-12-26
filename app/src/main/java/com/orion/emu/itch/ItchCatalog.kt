@@ -1,0 +1,224 @@
+package com.orion.emu.itch
+
+import android.content.Context
+import android.text.Html
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.File
+import java.io.StringReader
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import javax.xml.parsers.DocumentBuilderFactory
+
+data class ItchBrowseQuery(
+    val search: String = "",
+    val sort: String = "popular",
+    val price: String = "any",
+    val tag: String = "",
+    val feedOnly: Boolean = false,
+) {
+    val featured: Boolean get() = !feedOnly && search.isBlank() && sort == "popular" && price == "any" && tag.isBlank()
+}
+
+data class ItchCatalogSnapshot(
+    val query: ItchBrowseQuery = ItchBrowseQuery(),
+    val sections: Map<String, List<ItchGame>> = emptyMap(),
+    val games: List<ItchGame> = emptyList(),
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String = "",
+    val page: Int = 0,
+    val more: Boolean = true,
+)
+
+/**
+ * Browses itch.io's public Windows game feeds (RSS XML) and authenticated search API.
+ */
+object ItchCatalog {
+    val state = MutableStateFlow(ItchCatalogSnapshot())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private val generation = AtomicInteger()
+    private val known = ConcurrentHashMap<String, ItchGame>()
+    private var refreshed = 0L
+
+    val sorts = listOf("popular", "newest", "top-rated", "top-sellers", "new-and-popular")
+    val prices = listOf("any", "price-free", "on-sale", "store")
+
+    fun game(id: String): ItchGame? = known[id]
+
+    fun rememberGame(context: Context, game: ItchGame) {
+        known[game.id] = game
+        val file = File(context.applicationContext.filesDir, "itch-selected/${game.key}.json")
+        file.parentFile?.mkdirs()
+        val part = File(file.path + ".part")
+        part.writeText(game.toJson().toString())
+        file.delete()
+        part.renameTo(file)
+    }
+
+    fun selected(context: Context, id: String): ItchGame? = known[id] ?: runCatching {
+        val file = File(context.applicationContext.filesDir, "itch-selected/${sha256(id).take(32)}.json")
+        ItchGame.fromJson(JSONObject(file.readText()))?.also {
+            require(it.id == id)
+            known[id] = it
+        }
+    }.getOrNull()
+
+    fun url(query: ItchBrowseQuery, page: Int): String {
+        require(query.sort in sorts && query.price in prices && page > 0)
+        val tag = query.tag.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(80)
+        val parts = listOfNotNull(
+            query.sort.takeUnless { it == "popular" },
+            query.price.takeUnless { it == "any" },
+            "platform-windows",
+            tag.takeIf { it.isNotBlank() }?.let { "tag-$it" },
+        )
+        return "https://itch.io/games/${parts.joinToString("/")}.xml" + if (page > 1) "?page=$page" else ""
+    }
+
+    fun parseRss(xml: String): List<ItchGame> {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }
+        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        val channels = doc.getElementsByTagName("channel")
+        require(channels.length > 0) { "itch.io did not return a game feed" }
+        val items = doc.getElementsByTagName("item")
+        val out = linkedMapOf<String, ItchGame>()
+        for (i in 0 until items.length()) {
+            val item = items.item(i) as? Element ?: continue
+            val link = item.textOf("link")
+            val id = runCatching { ItchApi.gameUrl(link) }.getOrNull() ?: continue
+            val rawTitle = item.textOf("title")
+            val title = item.textOf("plainTitle").ifBlank { rawTitle.substringBefore(" [") }.trim()
+            if (title.isBlank()) continue
+            val price = item.textOf("price")
+            val free = price in listOf("$0.00", "0.00", "Free", "free") || "[Free]" in rawTitle
+            val descHtml = item.textOf("description")
+            val desc = runCatching {
+                Html.fromHtml(descHtml, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+            }.getOrElse { descHtml.replace(Regex("<[^>]+>"), " ").trim() }.take(2500)
+            val image = item.textOf("imageurl")
+            val createDate = item.textOf("createDate")
+            out[id] = ItchGame(
+                id = id,
+                title = title,
+                image = image,
+                free = free,
+                price = price,
+                description = desc,
+                releaseDate = createDate,
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun Element.textOf(tag: String): String {
+        val nodes = getElementsByTagName(tag)
+        if (nodes.length == 0) return ""
+        return nodes.item(0).textContent.orEmpty().trim()
+    }
+
+    private fun feed(context: Context, session: ItchSession, query: ItchBrowseQuery, page: Int, force: Boolean): List<ItchGame> {
+        val url = url(query, page)
+        val file = File(context.cacheDir, "itch-catalog/${sha256(url)}.json")
+        if (!force && file.isFile && System.currentTimeMillis() - file.lastModified() < 3 * 3600_000L) {
+            runCatching {
+                val rows = JSONArray(file.readText())
+                return (0 until rows.length()).mapNotNull { ItchGame.fromJson(rows.getJSONObject(it)) }
+            }
+        }
+        val result = parseRss(session.pageGet(url))
+        file.parentFile?.mkdirs()
+        val part = File(file.path + ".part")
+        part.writeText(JSONArray().apply { result.forEach { put(it.toJson()) } }.toString())
+        file.delete()
+        part.renameTo(file)
+        return result
+    }
+
+    fun cancel() {
+        generation.incrementAndGet()
+        job?.cancel()
+        job = null
+        state.update { it.copy(loading = false) }
+    }
+
+    fun open(context: Context, query: ItchBrowseQuery = state.value.query, force: Boolean = false, more: Boolean = false) {
+        if (!force && !more && query == state.value.query && state.value.error.isBlank() && state.value.loaded &&
+            (state.value.sections.isNotEmpty() || state.value.games.isNotEmpty()) && System.currentTimeMillis() - refreshed < 3 * 3600_000L
+        ) return
+        if (more && (state.value.loading || !state.value.more)) return
+        cancel()
+        val serial = generation.get()
+        val app = context.applicationContext
+        val next = if (more) state.value.page + 1 else 1
+        val old = if (more) state.value.games else emptyList()
+        state.update { if (more) it.copy(loading = true, error = "") else ItchCatalogSnapshot(query = query, loading = true) }
+        job = scope.launch {
+            try {
+                val session = ItchSession(ItchAccount(app))
+                if (query.featured) {
+                    val sections = linkedMapOf<String, List<ItchGame>>()
+                    var failure = ""
+                    val entries = listOf(
+                        "newest" to ItchBrowseQuery(sort = "newest"),
+                        "sale" to ItchBrowseQuery(price = "on-sale"),
+                        "free" to ItchBrowseQuery(price = "price-free"),
+                        "popular" to ItchBrowseQuery(),
+                    )
+                    for ((index, entry) in entries.withIndex()) {
+                        if (index > 0) delay(900)
+                        ensureActive()
+                        runCatching { feed(app, session, entry.second, 1, force) }.onSuccess { rows ->
+                            sections[entry.first] = rows
+                            rows.forEach { known[it.id] = it }
+                        }.onFailure { failure = it.message.orEmpty() }
+                        if (generation.get() == serial) {
+                            state.update { it.copy(sections = sections.toMap(), error = if (sections.isEmpty()) failure else "") }
+                        }
+                    }
+                } else {
+                    val rows = if (query.search.isBlank()) {
+                        feed(app, session, query, next, force)
+                    } else {
+                        check(session.signedIn()) { "Sign in to itch.io with your API key to search" }
+                        ItchApi.search(session, query.search, next).filter { game ->
+                            query.price != "price-free" || game.free
+                        }
+                    }
+                    ensureActive()
+                    rows.forEach { known[it.id] = it }
+                    val games = (old + rows).distinctBy { it.id }
+                    if (generation.get() == serial) {
+                        state.update { it.copy(games = games, page = next, more = rows.isNotEmpty() && games.size > old.size) }
+                    }
+                }
+                if (generation.get() == serial) {
+                    state.update { it.copy(loaded = !query.featured || it.sections.size == 4) }
+                }
+                refreshed = System.currentTimeMillis()
+            } catch (error: Exception) {
+                if (generation.get() == serial && error !is CancellationException) {
+                    state.update { it.copy(error = error.message.orEmpty()) }
+                }
+            } finally {
+                if (generation.get() == serial) state.update { it.copy(loading = false) }
+            }
+        }
+    }
+}

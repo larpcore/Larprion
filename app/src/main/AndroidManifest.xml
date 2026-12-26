@@ -90,6 +90,10 @@
         	android:name="com.orion.emu.epic.EpicDownloadService"
         	android:foregroundServiceType="dataSync"
         	android:exported="false" />
+        <service
+        	android:name="com.orion.emu.itch.ItchDownloadService"
+        	android:foregroundServiceType="dataSync"
+        	android:exported="false" />
 
         <service
         	android:name="com.orion.emu.services.NotificationService"

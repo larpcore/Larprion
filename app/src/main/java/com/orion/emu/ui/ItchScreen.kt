@@ -1,0 +1,668 @@
+package com.orion.emu.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.orion.emu.i18n.Text
+import com.orion.emu.itch.ItchApi
+import com.orion.emu.itch.ItchBrowseQuery
+import com.orion.emu.itch.ItchCatalog
+import com.orion.emu.itch.ItchDownload
+import com.orion.emu.itch.ItchDownloads
+import com.orion.emu.itch.ItchGame
+import com.orion.emu.itch.ItchInstall
+import com.orion.emu.library.LibraryShow
+import com.orion.emu.library.StorageVolumes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val ITCH_CHOOSE = "?"
+private fun itchPlaces(context: android.content.Context): List<String?> = StorageVolumes.storePlaces(context, "itch.io")
+private fun itchPlaceName(context: android.content.Context, path: String?): String = StorageVolumes.storePlaceName(context, path, "itch.io", ITCH_CHOOSE)
+
+/** itch.io: API key sign-in, account overview, downloads, and catalog browser. */
+@Composable
+fun ItchScreen(model: LibraryViewModel, host: Host) {
+    val itch: ItchModel = viewModel()
+    DisposableEffect(Unit) { onDispose { model.refresh() } }
+    LaunchedEffect(itch.message) {
+        itch.message?.let {
+            model.message = it
+            itch.message = null
+        }
+    }
+    val missing = missingLink()
+    OnReconnect { if (itch.account != null && itch.games.isNullOrEmpty()) itch.refresh() }
+    val context = LocalContext.current
+    val downloads by ItchDownloads.state.collectAsState()
+    val installs by ItchDownloads.installs(context).collectAsState()
+    val finished = downloads.values.count { it.step == ItchDownload.Step.DONE }
+    LaunchedEffect(finished) { if (finished > 0) model.refresh() }
+
+    var leaving by remember { mutableStateOf(false) }
+    var selectedCatalogGame by remember { mutableStateOf<ItchGame?>(null) }
+
+    val screen = LocalScreenful.current
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    val page = PaddingValues(
+        start = safe.calculateStartPadding(direction) + screen.gutter,
+        end = safe.calculateEndPadding(direction) + screen.gutter,
+        top = safe.calculateTopPadding() + 10.dp,
+        bottom = safe.calculateBottomPadding() + 16.dp,
+    )
+    val wide = Modifier.widthIn(max = 620.dp)
+    val account = itch.account
+
+    BackHandler(itch.browsing) {
+        itch.browsing = false
+        ItchCatalog.cancel()
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (itch.browsing) {
+            ItchBrowseSheet(
+                page = page,
+                onBack = {
+                    itch.browsing = false
+                    ItchCatalog.cancel()
+                },
+                onPick = { selectedCatalogGame = it },
+            )
+        } else {
+            PinnedPage(page, scrolled = { false }, header = {
+                ScreenTitle("itch.io", modifier = if (account == null) wide else Modifier, onBack = { model.back() }, mark = Icons.Itch.takeIf { account != null })
+            }) { inner ->
+                if (account == null) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = inner, horizontalAlignment = Alignment.CenterHorizontally) {
+                        item {
+                            Column(wide, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Itch, null, Modifier.padding(top = 8.dp, bottom = 18.dp).size(if (screen.shallow) 48.dp else 76.dp), tint = Ink)
+                                if (missing != null) {
+                                    OfflineCard(missing, "Signing in to itch.io needs the internet.")
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                if (itch.reading != null) {
+                                    Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), color = Amber, strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(itch.reading.orEmpty(), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                                SettingsGroup("Sign in") {
+                                    SettingRow(
+                                        "With an itch.io API key",
+                                        detail = "Paste a key from your itch.io account settings. Orion keeps it locked to this phone.",
+                                        icon = Icons.Key,
+                                        onClick = { itch.signingIn = true },
+                                    )
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                SettingsGroup("Catalog") {
+                                    SettingRow(
+                                        "Browse itch.io",
+                                        detail = "Discover free, on-sale, and popular Windows games",
+                                        icon = Icons.Find,
+                                        onClick = { itch.browsing = true },
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "Orion keeps only your itch.io API key, locked to this phone, never your password. Orion is not made or endorsed by itch.io.",
+                                    Modifier.padding(horizontal = 16.dp),
+                                    color = InkFaint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    AccountBody(
+                        inner = inner,
+                        wide = wide,
+                        store = "itch.io",
+                        account = account,
+                        owned = itch.games?.size,
+                        installed = installs.values.count { it.finished },
+                        reading = itch.reading,
+                        downloads = downloads.values
+                            .filter { it.running || it.step == ItchDownload.Step.PAUSED || it.step == ItchDownload.Step.FAILED }
+                            .map { d ->
+                                val item = itch.games?.firstOrNull { it.key == d.key } ?: ItchCatalog.selected(context, d.gameId)
+                                AccountDownload(
+                                    id = d.key,
+                                    name = d.name,
+                                    line = itchState(d, installs[d.key], false).orEmpty(),
+                                    fraction = d.progress,
+                                    running = d.running,
+                                    paused = d.step == ItchDownload.Step.PAUSED,
+                                    failed = d.step == ItchDownload.Step.FAILED,
+                                    pause = { ItchDownloads.pause(d.key) },
+                                    resume = { item?.let { ItchDownloads.clear(d.key); ItchDownloads.start(context, it) } },
+                                    remove = { ItchDownloads.uninstall(context, d.key) { model.refresh() } },
+                                )
+                            },
+                        onLibrary = { model.showLibrary(LibraryShow.ITCH) },
+                        onRefresh = { itch.refresh() },
+                        onSignOut = { leaving = true },
+                    ) {
+                        item {
+                            SettingsGroup("Catalog", wide) {
+                                SettingRow(
+                                    "Browse itch.io",
+                                    detail = "Discover free, on-sale, and popular Windows games",
+                                    icon = Icons.Find,
+                                    onClick = { itch.browsing = true },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (itch.signingIn) {
+        var token by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        val busy = itch.reading != null
+        GlassDialog("Sign in to itch.io", { if (!busy) itch.signingIn = false }) {
+            Text(
+                "Generate an API key in your itch.io account settings and paste it below.",
+                Modifier.padding(horizontal = 4.dp),
+                color = InkSoft,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(10.dp))
+            GlassButton("Open itch.io API keys", Modifier.fillMaxWidth(), icon = Icons.Link) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ItchApi.KEYS_URL))) }
+            }
+            Spacer(Modifier.height(12.dp))
+            GlassField(
+                value = token,
+                onChange = { token = it; error = "" },
+                hint = "API key",
+                icon = Icons.Key,
+                secret = true,
+                onDone = {
+                    if (token.isNotBlank() && !busy) {
+                        itch.signInWithKey(token) { error = it }
+                    }
+                },
+            )
+            if (error.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(error, Modifier.padding(horizontal = 4.dp), color = Danger, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(16.dp))
+            ButtonRow {
+                GlassButton("Cancel", enabled = !busy) { itch.signingIn = false }
+                AccentButton(if (busy) "Signing in…" else "Sign in", icon = Icons.Key, enabled = token.isNotBlank() && !busy) {
+                    error = ""
+                    itch.signInWithKey(token) { error = it }
+                }
+            }
+        }
+    }
+
+    if (leaving) {
+        GlassDialog("Sign out of itch.io?", { leaving = false }) {
+            Text(
+                "Orion forgets your itch.io key and library list. Games already installed stay on the phone.",
+                Modifier.padding(horizontal = 4.dp),
+                color = InkSoft,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(16.dp))
+            ButtonRow {
+                GlassButton("Stay") { leaving = false }
+                GlassButton("Sign out", tint = Danger) {
+                    leaving = false
+                    itch.signOut()
+                }
+            }
+        }
+    }
+
+    selectedCatalogGame?.let { game ->
+        ItchGameDialog(
+            model = model,
+            host = host,
+            itch = itch,
+            game = game,
+            downloads = downloads,
+            installs = installs,
+            close = { selectedCatalogGame = null },
+        )
+    }
+}
+
+@Composable
+private fun ItchBrowseSheet(
+    page: PaddingValues,
+    onBack: () -> Unit,
+    onPick: (ItchGame) -> Unit,
+) {
+    val context = LocalContext.current
+    val snapshot by ItchCatalog.state.collectAsState()
+    var search by remember { mutableStateOf(snapshot.query.search) }
+
+    LaunchedEffect(Unit) {
+        ItchCatalog.open(context)
+    }
+    LaunchedEffect(search) {
+        val trimmed = search.trim()
+        if (trimmed != snapshot.query.search) {
+            if (trimmed.isNotEmpty()) {
+                kotlinx.coroutines.delay(350L)
+                ItchCatalog.open(context, ItchBrowseQuery(search = trimmed, feedOnly = true))
+            } else if (snapshot.query.search.isNotEmpty()) {
+                ItchCatalog.open(context, ItchBrowseQuery())
+            }
+        }
+    }
+
+    PinnedPage(page, scrolled = { false }, header = {
+        ScreenTitle("Browse itch.io", onBack = onBack, mark = Icons.Itch)
+    }) { inner ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = inner,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassField(
+                        value = search,
+                        onChange = { search = it },
+                        hint = "Search itch.io (requires sign-in)",
+                        icon = Icons.Find,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val filters = listOf(
+                            "Discover" to ItchBrowseQuery(),
+                            "Free" to ItchBrowseQuery(price = "price-free"),
+                            "On sale" to ItchBrowseQuery(price = "on-sale"),
+                            "Newest" to ItchBrowseQuery(sort = "newest"),
+                            "Top rated" to ItchBrowseQuery(sort = "top-rated"),
+                        )
+                        items(filters) { (label, q) ->
+                            val active = snapshot.query == q
+                            if (active) {
+                                AccentButton(label) { ItchCatalog.open(context, q) }
+                            } else {
+                                GlassButton(label) {
+                                    search = ""
+                                    ItchCatalog.open(context, q)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (snapshot.error.isNotBlank()) {
+                item {
+                    SettingsGroup(null) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(snapshot.error, color = Danger, style = MaterialTheme.typography.bodyMedium)
+                            GlassButton("Try again") { ItchCatalog.open(context, snapshot.query, force = true) }
+                        }
+                    }
+                }
+            }
+
+            if (snapshot.loading && snapshot.sections.isEmpty() && snapshot.games.isEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(color = Amber)
+                    }
+                }
+            }
+
+            if (snapshot.query.featured) {
+                val titles = listOf(
+                    "free" to "Free Windows games",
+                    "popular" to "Popular",
+                    "newest" to "Newest",
+                    "sale" to "On sale",
+                )
+                titles.forEach { (key, title) ->
+                    val list = snapshot.sections[key].orEmpty()
+                    if (list.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(title, color = Ink, style = MaterialTheme.typography.titleMedium)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(list, key = { it.id }) { game ->
+                                        ItchCatalogCard(game, Modifier.width(156.dp)) {
+                                            ItchCatalog.rememberGame(context, game)
+                                            onPick(game)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(snapshot.games, key = { it.id }) { game ->
+                    SettingRow(
+                        title = game.title,
+                        value = if (game.free) "Free" else game.price.ifBlank { null },
+                        detail = game.description.take(90).ifBlank { game.id.removePrefix("https://") },
+                        icon = Icons.Itch,
+                        onClick = {
+                            ItchCatalog.rememberGame(context, game)
+                            onPick(game)
+                        },
+                    )
+                }
+                if (snapshot.more && snapshot.games.isNotEmpty()) {
+                    item {
+                        GlassButton(
+                            if (snapshot.loading) "Loading…" else "Load more",
+                            Modifier.fillMaxWidth(),
+                            enabled = !snapshot.loading,
+                        ) {
+                            ItchCatalog.open(context, snapshot.query, more = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ItchCatalogCard(game: ItchGame, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .glass(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(SurfaceInk.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (game.image.isNotBlank()) {
+                WebArt(listOf(game.image), game.title, Modifier.fillMaxSize())
+            } else {
+                Icon(Icons.Itch, null, Modifier.size(26.dp), tint = InkFaint)
+            }
+        }
+        Text(game.title, color = Ink, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            if (game.free) "Free" else game.price.ifBlank { "itch.io" },
+            color = if (game.free) Amber else InkSoft,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+        )
+    }
+}
+
+internal fun itchState(download: ItchDownload?, install: ItchInstall?, short: Boolean = true): String? {
+    if (download != null) {
+        val percent = download.progress?.let { "${(it * 100).toInt()}%" }
+        return when (download.step) {
+            ItchDownload.Step.WAITING -> "Waiting its turn"
+            ItchDownload.Step.PLANNING -> "Asking itch.io…"
+            ItchDownload.Step.DOWNLOADING -> {
+                val tail = if (download.speed > 0 && !short) {
+                    " · ${ItchDownloads.speed(download.speed)}" +
+                        if (download.secondsLeft > 0) " · ${com.orion.emu.steam.SteamDownloads.timeLeft(download.secondsLeft)}" else ""
+                } else ""
+                listOfNotNull("Downloading", percent).joinToString(" · ") + tail
+            }
+            ItchDownload.Step.EXTRACTING -> "Extracting files…"
+            ItchDownload.Step.FINISHING -> "Finishing…"
+            ItchDownload.Step.OFFLINE -> "Waiting for the network"
+            ItchDownload.Step.PAUSED -> "Paused" + (percent?.let { " · $it" } ?: "")
+            ItchDownload.Step.FAILED -> download.message ?: "Download failed"
+            ItchDownload.Step.DONE -> null
+        }
+    }
+    if (install != null && !install.finished) return "Incomplete install"
+    return null
+}
+
+@Composable
+internal fun ItchGameDialog(
+    model: LibraryViewModel,
+    host: Host,
+    itch: ItchModel,
+    game: ItchGame,
+    downloads: Map<String, ItchDownload>,
+    installs: Map<String, ItchInstall>,
+    close: () -> Unit,
+    art: com.orion.emu.library.Game? = null,
+) {
+    val context = LocalContext.current
+    val key = game.key
+    val download = downloads[key]
+    val install = installs[key]
+    LaunchedEffect(game.id) { itch.look(game) }
+    val look = itch.seen[game.id]
+    var chosenUploadId by remember(game.id, look?.uploads) { mutableStateOf(look?.primary?.id) }
+    val chosenUpload = look?.uploads?.firstOrNull { it.id == chosenUploadId } ?: look?.primary
+    var pickingPackage by remember { mutableStateOf(false) }
+    var base by remember { mutableStateOf(ItchDownloads.base(context)) }
+    var placing by remember { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+
+    val card = install?.takeIf { it.finished }?.let { done ->
+        val folder = File(done.path).canonicalPath + File.separator
+        model.games?.firstOrNull { it.program?.canonicalPath?.startsWith(folder) == true }
+    }
+    val running = download?.running == true
+
+    GlassDialog(game.title, close) {
+        StoreBanner(art, listOfNotNull(game.image.takeIf { it.isNotBlank() }), game.title)
+        if (running || download?.step == ItchDownload.Step.FAILED || download?.step == ItchDownload.Step.PAUSED || (install != null && !install.finished)) {
+            itchState(download, install, short = false)?.let {
+                Text(
+                    it,
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    color = if (download?.step == ItchDownload.Step.FAILED) Danger else Ink,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (running && download != null) {
+                Spacer(Modifier.height(6.dp))
+                StoreBar(download.progress, Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), Color(0x33FFFFFF))
+                if (download.total > 0) {
+                    Text(
+                        "${ItchDownloads.size(download.done)} of ${ItchDownloads.size(download.total)}",
+                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        color = InkFaint,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            ButtonRow {
+                if (running) GlassButton("Pause") { ItchDownloads.pause(key) }
+                else AccentButton(if (install != null) "Resume" else "Try again", icon = Icons.Download) {
+                    ItchDownloads.clear(key)
+                    ItchDownloads.start(context, game, chosenUpload?.id)
+                }
+                GlassButton("Close", onClick = close)
+            }
+            if (!running && install != null) {
+                Spacer(Modifier.height(4.dp))
+                SettingRow("Delete what was fetched", icon = Icons.Trash, onClick = { removing = true })
+            }
+        } else if (install?.finished == true) {
+            Text("Installed", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = InkSoft, style = MaterialTheme.typography.bodyMedium)
+            if (card != null) {
+                SettingRow("Open in the library", icon = Icons.Play, onClick = {
+                    close()
+                    model.open(Screen.GamePage(card.id))
+                })
+            }
+            val used by produceState<Long?>(null, install.path) {
+                value = withContext(Dispatchers.IO) { runCatching { File(install.path).walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrNull() }
+            }
+            used?.let { SettingRow("Space used", value = ItchDownloads.size(it), icon = Icons.Disk, trailing = {}) }
+            SettingRow("Uninstall", icon = Icons.Trash, onClick = { removing = true })
+            Spacer(Modifier.height(10.dp))
+            ButtonRow { GlassButton("Close", onClick = close) }
+        } else {
+            val missing = missingLink()
+            if (missing != null) OfflineNotice("Installing needs the internet.", Modifier.padding(bottom = 6.dp))
+            if (itch.account == null) {
+                OfflineNotice("Sign in with an itch.io API key on the itch.io page to download.", Modifier.padding(bottom = 6.dp))
+            }
+            val unknown = if (game.id in itch.looking) "Reading…" else if (game.id in itch.unanswered || missing != null) "Not known yet" else "…"
+            SettingRow(
+                "Download",
+                value = chosenUpload?.size?.takeIf { it > 0 }?.let { ItchDownloads.size(it) } ?: unknown,
+                icon = Icons.Download,
+                trailing = {},
+            )
+            if ((look?.uploads?.size ?: 0) > 1) {
+                SettingRow(
+                    "Package",
+                    value = chosenUpload?.name.orEmpty(),
+                    icon = Icons.Package,
+                    onClick = { pickingPackage = true },
+                )
+            } else if (chosenUpload != null) {
+                SettingRow("Package", value = chosenUpload.name, icon = Icons.Package, trailing = {})
+            }
+            SettingRow("Install to", value = itchPlaceName(context, base), icon = Icons.Folder, onClick = { placing = true })
+            Spacer(Modifier.height(10.dp))
+            ButtonRow {
+                GlassButton("Cancel", onClick = close)
+                AccentButton("Install", icon = Icons.Download, enabled = missing == null && itch.account != null) {
+                    ItchDownloads.clear(key)
+                    ItchDownloads.start(context, game, chosenUpload?.id)
+                }
+            }
+        }
+    }
+
+    if (pickingPackage && look != null) {
+        ChoiceDialog(
+            "Choose package",
+            look.uploads.map { it.id to "${it.name}${if (it.size > 0) " (${ItchDownloads.size(it.size)})" else ""}" },
+            chosenUpload?.id,
+            { pickingPackage = false },
+        ) { picked ->
+            chosenUploadId = picked
+            pickingPackage = false
+        }
+    }
+
+    if (placing) {
+        val options = (itchPlaces(context) + base).distinct()
+        ChoiceDialog(
+            "Install to",
+            options.map { it to itchPlaceName(context, it) } + (ITCH_CHOOSE to "Choose a folder…"),
+            base,
+            { placing = false },
+            detail = {
+                if (it == null) "Private to Orion, and removed with it"
+                else if (it == ITCH_CHOOSE) null
+                else StorageVolumes.placeLabel(context, File(it))
+            },
+        ) { picked ->
+            placing = false
+            val needsAccess = picked != null && picked != ITCH_CHOOSE && "/Android/data/${context.packageName}/files" !in picked
+            if (needsAccess && !model.fileAccess) host.requestFileAccess()
+            else if (picked == ITCH_CHOOSE) browsing = true
+            else {
+                base = picked
+                ItchDownloads.setBase(context, picked)
+            }
+        }
+    }
+
+    if (browsing) {
+        FolderDialog(base, { browsing = false }) {
+            base = it
+            ItchDownloads.setBase(context, it)
+            browsing = false
+        }
+    }
+
+    if (removing) {
+        GlassDialog(if (install?.finished == true) "Uninstall ${game.title}?" else "Delete what was fetched?", { removing = false }) {
+            Text(
+                if (install?.finished == true) "Its files are deleted from the phone for good, and its card leaves the library. Saves kept inside containers stay."
+                else "The files fetched so far are deleted from the phone.",
+                Modifier.padding(horizontal = 4.dp),
+                color = InkSoft,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(16.dp))
+            ButtonRow {
+                GlassButton("Cancel", onClick = { removing = false })
+                GlassButton(if (install?.finished == true) "Uninstall" else "Delete", tint = Danger) {
+                    removing = false
+                    close()
+                    ItchDownloads.uninstall(context, key) { model.refresh() }
+                }
+            }
+        }
+    }
+}
